@@ -754,8 +754,6 @@ class EgyDead(val context: Context) : MainAPI() {
 
             val candidates = rawCandidates.toList()
             val semaphore = Semaphore(14)
-
-            // دالة المعالجة المحدثة بطريقة ويسيما
             suspend fun prepareAndSendParallel(linkRaw: String, serverName: String?): Boolean {
                 var targetUrl = linkRaw
                 if (targetUrl.contains("hgcloud") || (serverName != null && serverName.contains("hgcloud", ignoreCase = true))) {
@@ -764,8 +762,6 @@ class EgyDead(val context: Context) : MainAPI() {
                         targetUrl = resolved
                     }
                 }
-
-                // صائد الروابط (Callback Interceptor)
                 var linkEmitted = false
                 val interceptedCallback: (ExtractorLink) -> Unit = { extractorLink ->
                     linkEmitted = true
@@ -776,29 +772,21 @@ class EgyDead(val context: Context) : MainAPI() {
                                         targetUrl.contains("/mirror/") || targetUrl.contains("/iframe/") ||
                                         targetUrl.contains("/download/") || targetUrl.contains("/file/") ||
                                         (serverName != null && serverName.contains("megamax", ignoreCase = true))
-
-                // 1. فحص Megamax المباشر
                 if (isExplicitMegamax) {
                     try {
                         processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback)
                     } catch (e: Exception) {}
                 }
-
-                // 2. فحص المستخرجات الرسمية (إذا لم يتم التقاط رابط بعد)
                 if (!linkEmitted) {
                     try {
                         loadExtractor(targetUrl, data, subtitleCallback, interceptedCallback)
                     } catch (ex: Exception) {}
                 }
-
-                // 3. محاولة Megamax بديلة إذا فشلت المستخرجات الرسمية
                 if (!linkEmitted && !isExplicitMegamax) {
                     try {
                         processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback)
                     } catch (ex: Exception) {}
                 }
-
-                // 4. استدعاء UniversalExtractor بنفس أسلوب Wecima مع تمرير اسم السيرفر
                 if (!linkEmitted) {
                     try {
                         UniversalExtractor.extract(
