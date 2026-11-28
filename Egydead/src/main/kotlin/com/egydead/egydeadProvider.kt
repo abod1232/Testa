@@ -534,16 +534,18 @@ class EgyDead(val context: Context) : MainAPI() {
                 }
             }
             coroutineScope {
-                mirrorLinks.distinct().map { mirrorLink ->
-                    async(Dispatchers.IO) {
-                        try {
-                            if (loadExtractor(mirrorLink, iframeUrl, subtitleCallback, callback)) {
-                                extractedAny = true
-                            }
-                        } catch (e: Exception) {}
-                    }
-                }.awaitAll()
-            }
+    mirrorLinks.distinct().map { mirrorLink ->
+        async(Dispatchers.IO) {
+            try {
+                var ok = false
+                val cb: (ExtractorLink) -> Unit = { ok = true; callback(it) }
+                UniversalExtractor.extract(mirrorLink, iframeUrl, subtitleCallback, cb)
+                if (!ok) loadExtractor(mirrorLink, iframeUrl, subtitleCallback, cb)
+                if (ok) extractedAny = true
+            } catch (e: Exception) {}
+        }
+    }.awaitAll()
+}
 
             extractedAny
         } catch (e: Exception) {
