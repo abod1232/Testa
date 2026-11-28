@@ -155,8 +155,6 @@ object ArabicExtractorUtils {
     }
 }
 
-// ============================================================ Vidstack (UPNShare / StreamP2P / RPMShare)
-
 open class ArabicVidstackExtractor(
     override val name: String = "UPNShare",
     override val mainUrl: String = "https://upns.one"
@@ -289,8 +287,6 @@ class P2PStreamVipExtractor : ArabicVidstackExtractor("StreamP2P", "https://p2ps
 class RpmShareExtractor : ArabicVidstackExtractor("RPMShare", "https://rpmplay.me")
 class RpmShareMegaMaxExtractor : ArabicVidstackExtractor("RPMShare", "https://megamax.rpmplay.me")
 
-// ============================================================ TukTuk VIP
-
 class TukTukVipExtractor : ExtractorApi() {
     override var name = "TukTukVIP"
     override var mainUrl = "https://lolololu.website"
@@ -344,8 +340,6 @@ class TukTukVipExtractor : ExtractorApi() {
         }
     }
 }
-
-// ============================================================ MegaMax / Share4Max
 
 open class ArabicMegaMaxExtractor(
     override val name: String = "MegaMax",
@@ -543,8 +537,6 @@ open class ArabicMegaMaxExtractor(
 
 class Share4MaxExtractor : ArabicMegaMaxExtractor("Share4Max", "https://share4max.com")
 
-// ============================================================ Byse
-
 open class ArabicByseExtractor(
     override val name: String = "Byse",
     override val mainUrl: String = "https://byseqekaho.com"
@@ -700,8 +692,6 @@ class ByseQekahoExtractor : ArabicByseExtractor("ByseQekaho", "https://byseqekah
 class ByseRaguciExtractor : ArabicByseExtractor("ByseRaguci", "https://byseraguci.com")
 class ByseZejataosExtractor : ArabicByseExtractor("ByseZejataos", "https://bysezejataos.com")
 
-// ============================================================ FireStream
-
 class ArabicFireStreamExtractor : ExtractorApi() {
     override val name = "FireStream"
     override val mainUrl = "https://firestream.to"
@@ -780,8 +770,6 @@ class ArabicFireStreamExtractor : ExtractorApi() {
     }
 }
 
-// ============================================================ Vidara
-
 class ArabicVidaraExtractor : ExtractorApi() {
     override val name = "Vidara"
     override val mainUrl = "https://vidaraa.cc"
@@ -845,8 +833,6 @@ class ArabicVidaraExtractor : ExtractorApi() {
         }
     }
 }
-
-// ============================================================ YonaPlay / DotPlay
 
 internal suspend fun extractDotPlayLink(
     dotUrl: String,
@@ -983,8 +969,6 @@ class DotPlayExtractor : ExtractorApi() {
     }
 }
 
-// ============================================================ StreamWish family
-
 open class ArabicStreamWishExtractor(
     override val name: String = "StreamWish",
     override val mainUrl: String = "https://streamwish.fun"
@@ -1069,8 +1053,6 @@ class EarnVidsExtractor : ArabicStreamWishExtractor("EarnVids", "https://morenci
 class StreamHgExtractor : ArabicStreamWishExtractor("StreamHG", "https://vibuxer.com")
 class HanerixExtractor : ArabicStreamWishExtractor("Hanerix", "https://hanerix.com")
 class FilelionsExtractor : ArabicStreamWishExtractor("Filelions", "https://filelions.to")
-
-// ============================================================ Packer-based (Lulu, Videoland...)
 
 open class ArabicPackerExtractor(
     override val name: String = "LuluStream",
@@ -1178,8 +1160,6 @@ class LuluStreamExtractor : ExtractorApi() {
     }
 }
 
-// ============================================================ Dood
-
 open class ArabicDoodExtractor(
     override val name: String = "DoodStream",
     override val mainUrl: String = "https://dsvplay.com"
@@ -1232,8 +1212,6 @@ open class ArabicDoodExtractor(
 
 class PlaymogoExtractor : ArabicDoodExtractor("Playmogo", "https://playmogo.com")
 class MyVidPlayExtractor : ArabicDoodExtractor("MyVidPlay", "https://myvidplay.com")
-
-// ============================================================ VOE
 
 class ArabicVoeExtractor : ExtractorApi() {
     override val name = "VOE"
@@ -1318,8 +1296,6 @@ class ArabicVoeExtractor : ExtractorApi() {
         JSONObject(jsonStr)
     }.getOrNull()
 }
-
-// ============================================================ StreamTape / Mixdrop / Mp4Upload
 
 class ArabicStreamTapeExtractor : ExtractorApi() {
     override val name = "StreamTape"
@@ -1430,8 +1406,6 @@ class ArabicMp4UploadExtractor : ExtractorApi() {
     }
 }
 
-// ============================================================ Videas / Videa
-
 class ArabicVideasExtractor : ExtractorApi() {
     override val name = "Videas"
     override val mainUrl = "https://app.videas.com"
@@ -1523,7 +1497,6 @@ class ArabicVideaExtractor : ExtractorApi() {
                 val idxInSecret = VIDEA_SECRET.indexOf(paramL[i])
                 if (idxInSecret < 0) return
                 var index = i - (idxInSecret - 31)
-                // نفس سلوك الفهرس السالب في Python
                 if (index < 0) index += paramS.length
                 if (index !in paramS.indices) return
                 append(paramS[index])
@@ -1593,8 +1566,6 @@ class ArabicVideaExtractor : ExtractorApi() {
         private const val VIDEA_SECRET = "xHb0ZvME5q8CBcoQi6AngerDu3FGO9fkUlwPmLVY_RTzj2hJIS4NasXWKy1td7p"
     }
 }
-
-// ============================================================ OK.ru / VK
 
 class ArabicOkRuExtractor : ExtractorApi() {
     override val name = "OkRu"
@@ -1691,8 +1662,6 @@ class ArabicVkExtractor : ExtractorApi() {
         }
     }
 }
-
-// ============================================================ File hosts
 
 class ArabicMediaFireExtractor : ExtractorApi() {
     override val name = "MediaFire"
@@ -1844,8 +1813,6 @@ class ArabicGoFileExtractor : ExtractorApi() {
     }
 }
 
-// ============================================================ Universal
-
 object UniversalExtractor {
     private const val TAG = "UniversalExtractor"
     private const val DEFAULT_UA =
@@ -1880,16 +1847,12 @@ object UniversalExtractor {
                     callback(link)
                 }
             }
-
-            // 1) مستخرج معروف حسب النطاق/اسم السيرفر، قبل أي جلب عام
             val known = pickExtractor(host, serverName, origin, html = "", lastResort = false, url = serverUrl)
             if (known != null) {
                 Log.d(TAG, "Known host matched [${known.name}] for host=$host, serverName=$serverName")
                 safeRun { known.getUrl(serverUrl, referer, subtitleCallback, dedup) }
                 if (extractedAny) return true
             }
-
-            // 2) مسح عام للـ HTML
             var rawHtml = fetchHtml(serverUrl, referer ?: domain)
             var unpacked = ""
 
@@ -1976,8 +1939,6 @@ object UniversalExtractor {
                     }
                 }
             }
-
-            // 3) تعرّف بالتوقيع داخل الـ HTML أو بنمط المسار (Byse)
             if (!extractedAny) {
                 val sig = pickExtractor(
                     host, serverName, origin,
@@ -2082,16 +2043,12 @@ object UniversalExtractor {
             target.contains("pixeldrain") -> ArabicPixelDrainExtractor()
             target.contains("4shared") -> ArabicFourSharedExtractor()
             target.contains("gofile") -> ArabicGoFileExtractor()
-
-            // قواعد التوقيع: لا تعمل إلا في المرحلة الأخيرة
             lastResort && html.contains("/pass_md5/") -> ArabicDoodExtractor("DoodStream", origin)
             lastResort && (html.contains("var links") || html.contains("hls4")) ->
                 ArabicStreamWishExtractor(displayNameIfNeeded(serverName, serverBaseName), origin)
             lastResort && html.contains("MDCore.wurl") -> ArabicMixdropExtractor()
             lastResort && (html.contains("ideoolink") || html.contains("robotlink")) -> ArabicStreamTapeExtractor()
             lastResort && html.contains("data-options") && html.contains("flashvars") -> ArabicOkRuExtractor()
-
-            // آخر حل: أي رابط بمسار /e/<code> نجرب عليه Byse (API يرجع playback إن كان Byse)
             lastResort && BYSE_PATH.containsMatchIn(url) -> ArabicByseExtractor("Byse", origin)
 
             else -> null
