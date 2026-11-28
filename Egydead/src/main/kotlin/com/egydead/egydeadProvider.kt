@@ -755,52 +755,68 @@ class EgyDead(val context: Context) : MainAPI() {
             val candidates = rawCandidates.toList()
             val semaphore = Semaphore(14)
             suspend fun prepareAndSendParallel(linkRaw: String, serverName: String?): Boolean {
-                var targetUrl = linkRaw
-                if (targetUrl.contains("hgcloud") || (serverName != null && serverName.contains("hgcloud", ignoreCase = true))) {
-                    val resolved = resolveHgCloud(targetUrl, watchPageUrl)
-                    if (!resolved.isNullOrBlank()) {
-                        targetUrl = resolved
-                    }
-                }
-                var linkEmitted = false
-                val interceptedCallback: (ExtractorLink) -> Unit = { extractorLink ->
-                    linkEmitted = true
-                    callback(extractorLink)
-                }
+    var targetUrl = linkRaw
+    log("LINK", "server=$serverName url=$targetUrl")
 
-                val isExplicitMegamax = targetUrl.contains("megamax") || targetUrl.contains("share4max") || 
-                                        targetUrl.contains("/mirror/") || targetUrl.contains("/iframe/") ||
-                                        targetUrl.contains("/download/") || targetUrl.contains("/file/") ||
-                                        (serverName != null && serverName.contains("megamax", ignoreCase = true))
-                if (isExplicitMegamax) {
-                    try {
-                        processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback)
-                    } catch (e: Exception) {}
-                }
-                if (!linkEmitted) {
-                    try {
-                        loadExtractor(targetUrl, data, subtitleCallback, interceptedCallback)
-                    } catch (ex: Exception) {}
-                }
-                if (!linkEmitted && !isExplicitMegamax) {
-                    try {
-                        processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback)
-                    } catch (ex: Exception) {}
-                }
-                if (!linkEmitted) {
-                    try {
-                        UniversalExtractor.extract(
-                            url = targetUrl,
-                            referer = watchPageUrl,
-                            subtitleCallback = subtitleCallback,
-                            callback = callback,
-                            serverName = serverName
-                        )
-                    } catch (ex: Exception) {}
-                }
+    if (targetUrl.contains("hgcloud") || (serverName != null && serverName.contains("hgcloud", ignoreCase = true))) {
+        val resolved = resolveHgCloud(targetUrl, watchPageUrl)
+        if (!resolved.isNullOrBlank()) targetUrl = resolved
+    }
 
-                return linkEmitted
-            }
+    var linkEmitted = false
+    var stage = "none"
+    val interceptedCallback: (ExtractorLink) -> Unit = { l ->
+        linkEmitted = true
+        callback(l)
+    }
+
+    val isExplicitMegamax = targetUrl.contains("megamax") || targetUrl.contains("share4max") ||
+        targetUrl.contains("/mirror/") || targetUrl.contains("/iframe/") ||
+        targetUrl.contains("/download/") || targetUrl.contains("/file/") ||
+        (serverName != null && serverName.contains("megamax", ignoreCase = true))
+
+    if (isExplicitMegamax) {
+        stage = "megamax"
+        try { processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback) } catch (e: Exception) {}
+    }
+
+    // 1) مستخرجاتنا أولاً (بدون الاعتماد على السجل المشترك)
+    if (!linkEmitted) {
+        stage = "universal"
+        try {
+            UniversalExtractor.extract(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback, serverName)
+        } catch (ex: Exception) { log("ERR", "universal: $ex") }
+    }
+
+    // 2) تتبع التحويلات ثم إعادة المحاولة بالنطاق النهائي
+    if (!linkEmitted) {
+        val finalUrl = try {
+            app.get(targetUrl, headers = buildHeaders(watchPageUrl), timeout = 10, allowRedirects = true).url
+        } catch (e: Exception) { targetUrl }
+        if (finalUrl != targetUrl) {
+            log("REDIRECT", "$targetUrl -> $finalUrl")
+            stage = "universal-redirect"
+            try {
+                UniversalExtractor.extract(finalUrl, watchPageUrl, subtitleCallback, interceptedCallback, serverName)
+            } catch (ex: Exception) {}
+            targetUrl = finalUrl
+        }
+    }
+
+    // 3) السجل المشترك كاحتياط
+    if (!linkEmitted) {
+        stage = "loadExtractor"
+        try { loadExtractor(targetUrl, data, subtitleCallback, interceptedCallback) } catch (ex: Exception) {}
+    }
+
+    if (!linkEmitted && !isExplicitMegamax) {
+        stage = "megamax-fallback"
+        try { processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback) } catch (ex: Exception) {}
+    }
+
+    log("RESULT", "server=$serverName emitted=$linkEmitted stage=$stage url=$targetUrl")
+    return linkEmitted
+}
 
             coroutineScope {
                 candidates.map { pair ->
