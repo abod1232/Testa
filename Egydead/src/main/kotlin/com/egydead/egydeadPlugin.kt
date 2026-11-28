@@ -9,14 +9,10 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class egydeadPlugin : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(EgyDead(context))
-
-        // Byse
         registerExtractorAPI(ByseSxExtractor())
         registerExtractorAPI(ByseQekahoExtractor())
         registerExtractorAPI(ByseRaguciExtractor())
         registerExtractorAPI(ByseZejataosExtractor())
-
-        // MegaMax / Vidstack
         registerExtractorAPI(Share4MaxExtractor())
         registerExtractorAPI(UpnShareExtractor())
         registerExtractorAPI(UpnShareTukTukExtractor())
@@ -27,8 +23,6 @@ class egydeadPlugin : Plugin() {
         registerExtractorAPI(P2PStreamVipExtractor())
         registerExtractorAPI(RpmShareExtractor())
         registerExtractorAPI(RpmShareMegaMaxExtractor())
-
-        // Others
         registerExtractorAPI(TukTukVipExtractor())
         registerExtractorAPI(ArabicFireStreamExtractor())
         registerExtractorAPI(ArabicVidaraExtractor())
