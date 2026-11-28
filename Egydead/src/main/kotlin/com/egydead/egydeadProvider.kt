@@ -779,16 +779,12 @@ class EgyDead(val context: Context) : MainAPI() {
         stage = "megamax"
         try { processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback) } catch (e: Exception) {}
     }
-
-    // 1) مستخرجاتنا أولاً (بدون الاعتماد على السجل المشترك)
     if (!linkEmitted) {
         stage = "universal"
         try {
             UniversalExtractor.extract(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback, serverName)
         } catch (ex: Exception) { log("ERR", "universal: $ex") }
     }
-
-    // 2) تتبع التحويلات ثم إعادة المحاولة بالنطاق النهائي
     if (!linkEmitted) {
         val finalUrl = try {
             app.get(targetUrl, headers = buildHeaders(watchPageUrl), timeout = 10, allowRedirects = true).url
@@ -802,8 +798,6 @@ class EgyDead(val context: Context) : MainAPI() {
             targetUrl = finalUrl
         }
     }
-
-    // 3) السجل المشترك كاحتياط
     if (!linkEmitted) {
         stage = "loadExtractor"
         try { loadExtractor(targetUrl, data, subtitleCallback, interceptedCallback) } catch (ex: Exception) {}
