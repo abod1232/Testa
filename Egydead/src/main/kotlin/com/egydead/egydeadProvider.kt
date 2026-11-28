@@ -525,8 +525,6 @@ private suspend fun processMegamax(
         )
 
         val streamJson = parseJson<MegamaxInertiaResponse>(streamRes.text)
-
-        // جمع الروابط مع الجودة والسيرفر
         val mirrorItems = mutableListOf<MirrorItem>()
         streamJson.props?.streams?.data?.forEach { quality ->
             quality.mirrors?.forEach { mirror ->
@@ -565,8 +563,6 @@ private suspend fun processMegamax(
                                 } else link
                             )
                         }
-
-                        // مستخرجاتنا أولاً، ثم السجل المشترك كاحتياط
                         UniversalExtractor.extract(item.link, iframeUrl, subtitleCallback, cb, item.driver)
                         if (!ok) loadExtractor(item.link, iframeUrl, subtitleCallback, cb)
                         if (ok) extractedAny = true
