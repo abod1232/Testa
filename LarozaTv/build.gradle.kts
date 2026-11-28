@@ -1,20 +1,16 @@
-version = 2
+version = 3
 
 cloudstream {
+    description = ""
+    authors = listOf("Abodabodd")
     language = "ar"
-    description = "LarozaTv (laroza-tv.xyz) — generated with CS3 Extension Builder"
-    authors = listOf("CS3 Extension Builder")
 
-    /**
-     * Status int as the following:
-     * 0: Down
-     * 1: Ok
-     * 2: Slow
-     * 3: Beta only
-     */
-    status = 3 // generated — mark 1 once tested
+    status = 1
 
-    tvTypes = listOf("Movie", "TvSeries")
+    tvTypes = listOf(
+        "Movie",
+        "tvTypes"
+    )
 
-    iconUrl = "https://www.google.com/s2/favicons?domain=laroza-tv.xyz&sz=%size%"
+    iconUrl = "https://lodynet.watch/wp-content/themes/Lodynet2020/Img/Logo.webp"
 }
