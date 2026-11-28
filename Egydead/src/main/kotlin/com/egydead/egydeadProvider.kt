@@ -79,7 +79,6 @@ class EgyDead(val context: Context) : MainAPI() {
     private val cfMutex = Mutex()
 
     private val hgFallbackDomains = listOf(
-        "streamwish.to",
         "streamhg.com",
         "wishembed.pro",
         "dwish.net",
@@ -453,105 +452,137 @@ class EgyDead(val context: Context) : MainAPI() {
         }
     }
 }
-    private suspend fun processMegamax(
-        targetUrl: String,
-        referer: String,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        return try {
-            val iframeUrl = when {
-                targetUrl.contains("/mirror/") -> {
-                    val converted = targetUrl.replace("/mirror/", "/iframe/")
-                    if (!converted.contains("?nt=1")) "$converted?nt=1" else converted
-                }
-                targetUrl.contains("/download/") -> {
-                    val converted = targetUrl.replace("/download/", "/iframe/")
-                    if (!converted.contains("?nt=1")) "$converted?nt=1" else converted
-                }
-                targetUrl.contains("/file/") -> {
-                    val converted = targetUrl.replace("/file/", "/iframe/")
-                    if (!converted.contains("?nt=1")) "$converted?nt=1" else converted
-                }
-                targetUrl.contains("/iframe/") -> {
-                    if (!targetUrl.contains("?nt=1")) "$targetUrl?nt=1" else targetUrl
-                }
-                else -> targetUrl
+    private data class MirrorItem(val link: String, val driver: String?, val label: String?)
+
+private suspend fun processMegamax(
+    targetUrl: String,
+    referer: String,
+    subtitleCallback: (SubtitleFile) -> Unit,
+    callback: (ExtractorLink) -> Unit
+): Boolean {
+    return try {
+        val iframeUrl = when {
+            targetUrl.contains("/mirror/") -> {
+                val converted = targetUrl.replace("/mirror/", "/iframe/")
+                if (!converted.contains("?nt=1")) "$converted?nt=1" else converted
             }
-
-            val reqHeaders = mapOf(
-                "User-Agent" to userAgent,
-                "Referer" to referer,
-                "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
-                "Upgrade-Insecure-Requests" to "1"
-            )
-            val initialRes = app.get(iframeUrl, headers = reqHeaders, timeout = 12)
-            val doc = initialRes.document
-            val rawJson = doc.selectFirst("script[data-page=app]")?.data()
-                ?: doc.selectFirst("script[data-page=app]")?.html()
-                ?: Regex("""<script[^>]*data-page=["']app["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
-                    .find(initialRes.text)?.groupValues?.get(1)
-                ?: return false
-
-            val pageData = try {
-                parseJson<MegamaxInitialPage>(rawJson)
-            } catch (e: Exception) { return false }
-
-            val version = pageData.version ?: return false
-            val component = pageData.component ?: "files/mirror/video"
-
-            val xsrfToken = initialRes.cookies["XSRF-TOKEN"]?.let {
-                try { URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it }
+            targetUrl.contains("/download/") -> {
+                val converted = targetUrl.replace("/download/", "/iframe/")
+                if (!converted.contains("?nt=1")) "$converted?nt=1" else converted
             }
-
-            val inertiaHeaders = mutableMapOf(
-                "User-Agent" to userAgent,
-                "Referer" to iframeUrl,
-                "X-Inertia" to "true",
-                "X-Inertia-Partial-Component" to component,
-                "X-Inertia-Partial-Data" to "streams",
-                "X-Inertia-Version" to version,
-                "X-Requested-With" to "XMLHttpRequest",
-                "Accept" to "text/html, application/xhtml+xml"
-            )
-            xsrfToken?.let { inertiaHeaders["X-XSRF-TOKEN"] = it }
-
-            val streamRes = app.get(
-                iframeUrl,
-                headers = inertiaHeaders,
-                cookies = initialRes.cookies,
-                timeout = 12
-            )
-
-            val streamJson = parseJson<MegamaxInertiaResponse>(streamRes.text)
-            var extractedAny = false
-            val mirrorLinks = mutableListOf<String>()
-            streamJson.props?.streams?.data?.forEach { quality ->
-                quality.mirrors?.forEach { mirror ->
-                    var mirrorLink = mirror.link ?: return@forEach
-                    if (mirrorLink.startsWith("//")) mirrorLink = "https:$mirrorLink"
-                    mirrorLinks.add(mirrorLink)
-                }
+            targetUrl.contains("/file/") -> {
+                val converted = targetUrl.replace("/file/", "/iframe/")
+                if (!converted.contains("?nt=1")) "$converted?nt=1" else converted
             }
-            coroutineScope {
-    mirrorLinks.distinct().map { mirrorLink ->
-        async(Dispatchers.IO) {
-            try {
-                var ok = false
-                val cb: (ExtractorLink) -> Unit = { ok = true; callback(it) }
-                UniversalExtractor.extract(mirrorLink, iframeUrl, subtitleCallback, cb)
-                if (!ok) loadExtractor(mirrorLink, iframeUrl, subtitleCallback, cb)
-                if (ok) extractedAny = true
-            } catch (e: Exception) {}
+            targetUrl.contains("/iframe/") -> {
+                if (!targetUrl.contains("?nt=1")) "$targetUrl?nt=1" else targetUrl
+            }
+            else -> targetUrl
         }
-    }.awaitAll()
-}
 
-            extractedAny
-        } catch (e: Exception) {
-            false
+        val reqHeaders = mapOf(
+            "User-Agent" to userAgent,
+            "Referer" to referer,
+            "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Upgrade-Insecure-Requests" to "1"
+        )
+        val initialRes = app.get(iframeUrl, headers = reqHeaders, timeout = 12)
+        val doc = initialRes.document
+        val rawJson = doc.selectFirst("script[data-page=app]")?.data()
+            ?: doc.selectFirst("script[data-page=app]")?.html()
+            ?: Regex("""<script[^>]*data-page=["']app["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+                .find(initialRes.text)?.groupValues?.get(1)
+            ?: return false
+
+        val pageData = try {
+            parseJson<MegamaxInitialPage>(rawJson)
+        } catch (e: Exception) { return false }
+
+        val version = pageData.version ?: return false
+        val component = pageData.component ?: "files/mirror/video"
+
+        val xsrfToken = initialRes.cookies["XSRF-TOKEN"]?.let {
+            try { URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it }
         }
+
+        val inertiaHeaders = mutableMapOf(
+            "User-Agent" to userAgent,
+            "Referer" to iframeUrl,
+            "X-Inertia" to "true",
+            "X-Inertia-Partial-Component" to component,
+            "X-Inertia-Partial-Data" to "streams",
+            "X-Inertia-Version" to version,
+            "X-Requested-With" to "XMLHttpRequest",
+            "Accept" to "text/html, application/xhtml+xml"
+        )
+        xsrfToken?.let { inertiaHeaders["X-XSRF-TOKEN"] = it }
+
+        val streamRes = app.get(
+            iframeUrl,
+            headers = inertiaHeaders,
+            cookies = initialRes.cookies,
+            timeout = 12
+        )
+
+        val streamJson = parseJson<MegamaxInertiaResponse>(streamRes.text)
+
+        // جمع الروابط مع الجودة والسيرفر
+        val mirrorItems = mutableListOf<MirrorItem>()
+        streamJson.props?.streams?.data?.forEach { quality ->
+            quality.mirrors?.forEach { mirror ->
+                var l = mirror.link?.trim() ?: return@forEach
+                if (l.isBlank()) return@forEach
+                if (l.startsWith("//")) l = "https:$l"
+                if (!l.startsWith("http")) return@forEach
+                mirrorItems.add(MirrorItem(l, mirror.driver, quality.label))
+            }
+        }
+
+        var extractedAny = false
+        coroutineScope {
+            mirrorItems.distinctBy { it.link }.map { item ->
+                async(Dispatchers.IO) {
+                    try {
+                        val q = com.egydead.ArabicExtractorUtils.parseQuality(item.label)
+                        val labelShort = item.label?.substringBefore(" ")?.trim().orEmpty()
+
+                        var ok = false
+                        val cb: (ExtractorLink) -> Unit = { link ->
+                            ok = true
+                            callback(
+                                if (q > 0) {
+                                    newExtractorLink(
+                                        link.source,
+                                        if (labelShort.isNotBlank()) "${link.name} $labelShort" else link.name,
+                                        link.url,
+                                        link.type
+                                    ) {
+                                        this.referer = link.referer
+                                        this.quality = q
+                                        this.headers = link.headers
+                                        this.extractorData = link.extractorData
+                                    }
+                                } else link
+                            )
+                        }
+
+                        // مستخرجاتنا أولاً، ثم السجل المشترك كاحتياط
+                        UniversalExtractor.extract(item.link, iframeUrl, subtitleCallback, cb, item.driver)
+                        if (!ok) loadExtractor(item.link, iframeUrl, subtitleCallback, cb)
+                        if (ok) extractedAny = true
+                    } catch (e: Exception) {
+                        log("MEGAMAX", "mirror failed ${item.link}: $e")
+                    }
+                }
+            }.awaitAll()
+        }
+
+        extractedAny
+    } catch (e: Exception) {
+        log("MEGAMAX", "failed: $e")
+        false
     }
+}
 
     private fun customB64Decode(s: String, alphabet: String): String {
         var bc = 0
