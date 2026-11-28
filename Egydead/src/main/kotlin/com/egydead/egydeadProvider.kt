@@ -317,8 +317,6 @@ class EgyDead(val context: Context) : MainAPI() {
 
     private fun extractEpisodesFromSeasonDoc(seasonUrl: String, doc: Document): List<CS3Episode> {
     val episodes = mutableListOf<CS3Episode>()
-    
-    // نحدد فقط الحاويات الحقيقية للحلقات، وإذا لم توجد نرجع قائمة فارغة فوراً
     val epsContainer = doc.selectFirst("div.EpsList") 
         ?: doc.selectFirst("div.episodes-list") 
         ?: return emptyList()
@@ -370,8 +368,6 @@ class EgyDead(val context: Context) : MainAPI() {
     } catch (e: Exception) {
         return null
     }
-
-    // 1. جلب البيانات الأساسية
     val poster = document.selectFirst("meta[property=og:image]")?.attr("content")
         ?: document.selectFirst("div.single-thumbnail img")?.attr("src")
     val plot = document.selectFirst("div.singleStory")?.text()?.trim()
@@ -381,8 +377,6 @@ class EgyDead(val context: Context) : MainAPI() {
     val title = document.selectFirst("meta[property=og:title]")?.attr("content")?.trim() ?: "EgyDead Media"
 
     val allEpisodes = mutableListOf<CS3Episode>()
-
-    // 2. فحص هل توجد حلقات عبر الشريط المباشر (Modern Nav)
     val episodeNav = document.selectFirst("section.dead-changes-episode-nav")
     if (episodeNav != null) {
         val groups = episodeNav.select("div.dead-changes-episode-group")
@@ -413,8 +407,6 @@ class EgyDead(val context: Context) : MainAPI() {
             }
         }
     }
-
-    // 3. إذا لم نجد في الشريط المباشر، نفحص المواسم التقليدية
     if (allEpisodes.isEmpty()) {
         val seasonAnchors = document.select("div.seasons-list li.movieItem a, div.seasons-list a")
         val candidateSeasonUrls = seasonAnchors.mapNotNull { normalizeUrl(it.attr("href"), url) }.distinct()
@@ -436,18 +428,12 @@ class EgyDead(val context: Context) : MainAPI() {
                 allEpisodes.addAll(eps)
             }
         } else {
-            // فحص أخير: هل الصفحة نفسها تحوي قائمة حلقات فردية؟
             allEpisodes.addAll(extractEpisodesFromSeasonDoc(url, document))
         }
     }
-
-    // ==========================================
-    // 4. القرار النهائي بناءً على وجود حلقات من عدمه:
-    // ==========================================
     val cleanTitle = title.replace(Regex("""\s*(الموسم|الحلقة)\s+.*"""), "").trim()
 
     return if (allEpisodes.isNotEmpty()) {
-        // وُجدت حلقات -> مسلسل مؤكد
         newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, allEpisodes.distinctBy { it.data }) {
             this.posterUrl = poster
             this.posterHeaders = imageHeaders
@@ -457,7 +443,6 @@ class EgyDead(val context: Context) : MainAPI() {
             this.recommendations = parseRecommendations(document, url)
         }
     } else {
-        // لا توجد أي حلقات إطلاقاً -> فيلم مؤكد
         newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
             this.posterUrl = poster
             this.posterHeaders = imageHeaders
