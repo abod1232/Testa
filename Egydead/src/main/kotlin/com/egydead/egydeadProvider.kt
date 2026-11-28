@@ -730,6 +730,7 @@ class EgyDead(val context: Context) : MainAPI() {
                     rawCandidates.add(Pair(normalized, name))
                 }
             }
+
             val watchSelectors = listOf("ul.serversList li", "ul.servers-list li", "div.serversList li")
             for (sel in watchSelectors) {
                 for (li in document.select(sel)) {
@@ -741,6 +742,7 @@ class EgyDead(val context: Context) : MainAPI() {
                     addCandidate(candidate, serverName)
                 }
             }
+
             val downloadSelectors = listOf("ul.donwload-servers-list li", "ul.download-servers-list li")
             for (sel in downloadSelectors) {
                 for (li in document.select(sel)) {
@@ -753,6 +755,7 @@ class EgyDead(val context: Context) : MainAPI() {
             val candidates = rawCandidates.toList()
             val semaphore = Semaphore(14)
 
+            // دالة المعالجة المحدثة بطريقة ويسيما
             suspend fun prepareAndSendParallel(linkRaw: String, serverName: String?): Boolean {
                 var targetUrl = linkRaw
                 if (targetUrl.contains("hgcloud") || (serverName != null && serverName.contains("hgcloud", ignoreCase = true))) {
@@ -762,31 +765,53 @@ class EgyDead(val context: Context) : MainAPI() {
                     }
                 }
 
-                var isLoaded = false
+                // صائد الروابط (Callback Interceptor)
+                var linkEmitted = false
+                val interceptedCallback: (ExtractorLink) -> Unit = { extractorLink ->
+                    linkEmitted = true
+                    callback(extractorLink)
+                }
+
                 val isExplicitMegamax = targetUrl.contains("megamax") || targetUrl.contains("share4max") || 
                                         targetUrl.contains("/mirror/") || targetUrl.contains("/iframe/") ||
                                         targetUrl.contains("/download/") || targetUrl.contains("/file/") ||
                                         (serverName != null && serverName.contains("megamax", ignoreCase = true))
+
+                // 1. فحص Megamax المباشر
                 if (isExplicitMegamax) {
-                    isLoaded = processMegamax(targetUrl, watchPageUrl, subtitleCallback, callback)
-                }
-                if (!isLoaded) {
                     try {
-                        isLoaded = loadExtractor(targetUrl, data, subtitleCallback, callback)
-                    } catch (ex: Exception) {}
+                        processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback)
+                    } catch (e: Exception) {}
                 }
-                if (!isLoaded && !isExplicitMegamax) {
+
+                // 2. فحص المستخرجات الرسمية (إذا لم يتم التقاط رابط بعد)
+                if (!linkEmitted) {
                     try {
-                        isLoaded = processMegamax(targetUrl, watchPageUrl, subtitleCallback, callback)
-                    } catch (ex: Exception) {}
-                }
-                if (!isLoaded) {
-                    try {
-                        isLoaded = UniversalExtractor.extract(targetUrl, watchPageUrl, subtitleCallback, callback)
+                        loadExtractor(targetUrl, data, subtitleCallback, interceptedCallback)
                     } catch (ex: Exception) {}
                 }
 
-                return isLoaded
+                // 3. محاولة Megamax بديلة إذا فشلت المستخرجات الرسمية
+                if (!linkEmitted && !isExplicitMegamax) {
+                    try {
+                        processMegamax(targetUrl, watchPageUrl, subtitleCallback, interceptedCallback)
+                    } catch (ex: Exception) {}
+                }
+
+                // 4. استدعاء UniversalExtractor بنفس أسلوب Wecima مع تمرير اسم السيرفر
+                if (!linkEmitted) {
+                    try {
+                        UniversalExtractor.extract(
+                            url = targetUrl,
+                            referer = watchPageUrl,
+                            subtitleCallback = subtitleCallback,
+                            callback = callback,
+                            serverName = serverName
+                        )
+                    } catch (ex: Exception) {}
+                }
+
+                return linkEmitted
             }
 
             coroutineScope {
