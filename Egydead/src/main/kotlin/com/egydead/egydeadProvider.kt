@@ -315,29 +315,36 @@ class EgyDead(val context: Context) : MainAPI() {
         }
         return out
     }
-
     private fun extractEpisodesFromSeasonDoc(seasonUrl: String, doc: Document): List<CS3Episode> {
-    val episodes = mutableListOf<CS3Episode>()
-    val epsContainer = doc.selectFirst("div.EpsList") 
-        ?: doc.selectFirst("div.episodes-list") 
-        ?: return emptyList()
+        val episodes = mutableListOf<CS3Episode>()
+        val epsContainer = doc.selectFirst("div.EpsList") 
+            ?: doc.selectFirst("div.episodes-list") 
+            ?: return emptyList()
 
-    val items = epsContainer.select("li a, a.ep-link, div.ep-item a")
-    for (a in items) {
-        val rawTitle = (a.attr("title").takeIf { it.isNotBlank() } ?: a.text()).trim()
-        val href = normalizeUrl(a.attr("href"), seasonUrl) ?: continue
+        val items = epsContainer.select("li, a.ep-link, div.ep-item")
+        for (el in items) {
+            val a: Element = if (el.tagName() == "a") el else el.selectFirst("a") ?: continue
+            val rawTitle = (a.attr("title").takeIf { it.isNotBlank() } ?: a.text()).trim()
+            val href = normalizeUrl(a.attr("href"), seasonUrl) ?: continue
 
-        if (href.contains("/season/")) continue
+            if (href.contains("/season/")) continue
 
-        val epNum = getEpisodeNum(rawTitle)
-        episodes.add(newEpisode(href) {
-            this.name = rawTitle
-            this.episode = if (epNum != 9999) epNum else null
-            this.data = href
-        })
+            // محاولة سحب الصورة المصغرة الخاصة بالحلقة إن وجدت
+            val epThumb = el.selectFirst("img")?.let { img ->
+                img.attr("data-src").takeIf { it.isNotBlank() }
+                    ?: img.attr("src").takeIf { it.isNotBlank() }
+            }?.let { normalizeUrl(it, seasonUrl) }
+
+            val epNum = getEpisodeNum(rawTitle)
+            episodes.add(newEpisode(href) {
+                this.name = rawTitle
+                this.episode = if (epNum != 9999) epNum else null
+                this.data = href
+                this.posterUrl = epThumb
+            })
+        }
+        return episodes.sortedBy { it.episode ?: 9999 }
     }
-    return episodes.sortedBy { it.episode ?: 9999 }
-}
 
     private fun parseRecommendations(doc: Document, base: String): List<SearchResponse> {
         val out = mutableListOf<SearchResponse>()
@@ -372,6 +379,8 @@ class EgyDead(val context: Context) : MainAPI() {
 
         var workingUrl = url
         var workingDoc = initialDoc
+
+        // 1. فحص هل الرابط هو رابط حلقة؟ إذا كان كذلك نصعد لصفحة المسلسل/الموسم الأم
         val isEpisodeUrl = url.contains("/episode/")
         if (isEpisodeUrl) {
             val breadcrumbLinks = initialDoc.select("div.breadcrumbs-single a, div.breadcrumbs a, ul#breadcrumbs a")
@@ -379,9 +388,11 @@ class EgyDead(val context: Context) : MainAPI() {
                 val href = a.attr("href")
                 href.contains("/season/") || href.contains("/serie/") || href.contains("/series/")
             }?.attr("href")
+
             if (parentSeasonOrSeriesUrl == null) {
                 parentSeasonOrSeriesUrl = initialDoc.selectFirst("div.seasons-list a, a[href*='/season/'], a[href*='/serie/'], a[href*='/series/']")?.attr("href")
             }
+
             if (!parentSeasonOrSeriesUrl.isNullOrBlank()) {
                 val resolvedParent = normalizeUrl(parentSeasonOrSeriesUrl, url)
                 if (resolvedParent != null) {
@@ -393,9 +404,13 @@ class EgyDead(val context: Context) : MainAPI() {
                 }
             }
         }
-        val poster = workingDoc.selectFirst("meta[property=og:image]")?.attr("content")
+
+        // 2. استخراج البيانات الوصفية وبوستر المسلسل الرئيسي
+        val rawPoster = workingDoc.selectFirst("meta[property=og:image]")?.attr("content")
             ?: initialDoc.selectFirst("meta[property=og:image]")?.attr("content")
             ?: workingDoc.selectFirst("div.single-thumbnail img")?.attr("src")
+
+        val seriesPoster = rawPoster?.let { normalizeUrl(it, workingUrl) }
 
         val plot = workingDoc.selectFirst("div.singleStory")?.text()?.trim()
             ?: workingDoc.selectFirst("div.extra-content p")?.text()?.trim()
@@ -413,6 +428,8 @@ class EgyDead(val context: Context) : MainAPI() {
         val cleanTitle = rawTitle.replace(Regex("""(?i)\s*(الموسم|الحلقة|season|episode)\s+.*"""), "").trim()
 
         val allEpisodes = mutableListOf<CS3Episode>()
+
+        // 3. فحص شريط الحلقات المباشر (Modern Nav)
         val episodeNav = workingDoc.selectFirst("section.dead-changes-episode-nav") 
             ?: initialDoc.selectFirst("section.dead-changes-episode-nav")
 
@@ -440,11 +457,13 @@ class EgyDead(val context: Context) : MainAPI() {
                         this.season = seasonNumber
                         this.episode = episodeNumber
                         this.data = normalizedEpUrl
-                        this.posterUrl = poster
+                        this.posterUrl = seriesPoster
                     })
                 }
             }
         }
+
+        // 4. فحص صفحات المواسم التقليدية
         if (allEpisodes.isEmpty()) {
             val seasonAnchors = workingDoc.select("div.seasons-list li.movieItem a, div.seasons-list a")
             val candidateSeasonUrls = seasonAnchors.mapNotNull { normalizeUrl(it.attr("href"), workingUrl) }.distinct()
@@ -456,19 +475,26 @@ class EgyDead(val context: Context) : MainAPI() {
                     val seasonTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
                     val seasonNumber = getSeasonNum(seasonTitle).takeIf { it != 9999 } ?: (idx + 1)
                     val rawImg = doc.selectFirst("meta[property=og:image]")?.attr("content")
-                    val seasonImage = rawImg?.let { normalizeUrl(it, sUrl) } ?: poster
+                    val seasonImage = rawImg?.let { normalizeUrl(it, sUrl) } ?: seriesPoster
 
                     val eps = extractEpisodesFromSeasonDoc(sUrl, doc)
                     eps.forEach { ep ->
                         ep.season = seasonNumber
-                        if (ep.posterUrl.isNullOrBlank()) ep.posterUrl = seasonImage
+                        if (ep.posterUrl.isNullOrBlank()) ep.posterUrl = seasonImage ?: seriesPoster
                     }
                     allEpisodes.addAll(eps)
                 }
             } else {
-                allEpisodes.addAll(extractEpisodesFromSeasonDoc(workingUrl, workingDoc))
+                // استخراج الحلقات من الصفحة الحالية مع إسناد البوستر
+                val fallbackEps = extractEpisodesFromSeasonDoc(workingUrl, workingDoc)
+                fallbackEps.forEach { ep ->
+                    if (ep.posterUrl.isNullOrBlank()) ep.posterUrl = seriesPoster
+                }
+                allEpisodes.addAll(fallbackEps)
             }
         }
+
+        // 5. صمام أمان الحلقات
         if (allEpisodes.isEmpty() && isEpisodeUrl) {
             val epNum = getEpisodeNum(rawTitle).takeIf { it != 9999 } ?: 1
             allEpisodes.add(newEpisode(url) {
@@ -476,12 +502,23 @@ class EgyDead(val context: Context) : MainAPI() {
                 this.season = 1
                 this.episode = epNum
                 this.data = url
-                this.posterUrl = poster
+                this.posterUrl = seriesPoster
             })
         }
+
+        // 6. ضمان نهائي ومطلق: أي حلقة بدون بوستر تأخذ بوستر المسلسل تلقائياً
+        allEpisodes.forEach { ep ->
+            if (ep.posterUrl.isNullOrBlank()) {
+                ep.posterUrl = seriesPoster
+            }
+        }
+
+        // ==========================================
+        // 7. إرجاع النتيجة النهائية
+        // ==========================================
         return if (allEpisodes.isNotEmpty()) {
             newTvSeriesLoadResponse(cleanTitle, workingUrl, TvType.TvSeries, allEpisodes.distinctBy { it.data }) {
-                this.posterUrl = poster
+                this.posterUrl = seriesPoster
                 this.posterHeaders = imageHeaders
                 this.plot = plot
                 this.year = year
@@ -490,7 +527,7 @@ class EgyDead(val context: Context) : MainAPI() {
             }
         } else {
             newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
-                this.posterUrl = poster
+                this.posterUrl = seriesPoster
                 this.posterHeaders = imageHeaders
                 this.plot = plot
                 this.year = year
