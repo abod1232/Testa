@@ -327,8 +327,6 @@ class Anime4up : MainAPI() {
 
             val streamRegex = Regex("""let\s+streamUrl\s*=\s*["']([^"']+)["']""")
             val streamUrl = streamRegex.find(html)?.groupValues?.get(1) ?: return false
-
-            // الـ CDN يتحقق من مصدر صفحة المشغل نفسها وليس من موقع الأنمي
             val playerOrigin = URI(serverUrl).let { "${it.scheme}://${it.host}" }
             val hlsHeaders = mapOf(
                 "Referer" to "$playerOrigin/",
@@ -414,8 +412,6 @@ class Anime4up : MainAPI() {
         val semaphore = Semaphore(8)
         suspend fun processSingleLink(targetUrl: String, serverName: String?) {
             if (targetUrl.isBlank() || !seenLinks.add(targetUrl)) return
-
-            // ميجا: مباشرة للمستخرج المحلي بدون المرور على UniversalExtractor
             if (megaRegex.containsMatchIn(targetUrl)) {
                 try {
                     ArabicMegaNzExtractor().getUrl(targetUrl, finalUrl, subtitleCallback, callback)
