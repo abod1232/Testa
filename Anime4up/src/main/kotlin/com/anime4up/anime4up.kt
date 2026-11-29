@@ -414,8 +414,6 @@ class Anime4up : MainAPI() {
         val semaphore = Semaphore(8)
         suspend fun processSingleLink(targetUrl: String, serverName: String?) {
             if (targetUrl.isBlank() || !seenLinks.add(targetUrl)) return
-
-            // ميجا: مباشرة للمستخرج المحلي بدون المرور على UniversalExtractor
             if (megaRegex.containsMatchIn(targetUrl)) {
                 try {
                     ArabicMegaNzExtractor().getUrl(targetUrl, finalUrl, subtitleCallback, callback)
