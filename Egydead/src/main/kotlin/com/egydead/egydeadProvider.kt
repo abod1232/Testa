@@ -362,96 +362,163 @@ class EgyDead(val context: Context) : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-    val document = try {
-        httpGet(url)
-    } catch (e: Exception) {
-        return null
-    }
-    val poster = document.selectFirst("meta[property=og:image]")?.attr("content")
-        ?: document.selectFirst("div.single-thumbnail img")?.attr("src")
-    val plot = document.selectFirst("div.singleStory")?.text()?.trim()
-        ?: document.selectFirst("div.extra-content p")?.text()?.trim()
-    val year = document.select("div.LeftBox li:has(span:contains(السنه)) a").text().toIntOrNull()
-    val tags = document.select("div.LeftBox li:has(span:contains(النوع)) a").map { it.text() }
-    val title = document.selectFirst("meta[property=og:title]")?.attr("content")?.trim() ?: "EgyDead Media"
+        val initialDoc = try {
+            httpGet(url)
+        } catch (e: Exception) {
+            return null
+        }
 
-    val allEpisodes = mutableListOf<CS3Episode>()
-    val episodeNav = document.selectFirst("section.dead-changes-episode-nav")
-    if (episodeNav != null) {
-        val groups = episodeNav.select("div.dead-changes-episode-group")
-        groups.reversed().forEachIndexed { index, group ->
-            val groupTitle = group.selectFirst("h3")?.text()?.trim() ?: "الموسم ${index + 1}"
-            val seasonNumber = getSeasonNum(groupTitle).takeIf { it != 9999 } ?: (index + 1)
+        var workingUrl = url
+        var workingDoc = initialDoc
 
-            val elements = group.select("div.dead-changes-episode-links form, div.dead-changes-episode-links a")
-            elements.forEachIndexed { epIdx, element ->
-                val epUrl = if (element.tagName() == "form") element.attr("action") else element.attr("href")
-                val normalizedEpUrl = normalizeUrl(epUrl, url) ?: return@forEachIndexed
+        // 1. فحص هل الرابط هو رابط حلقة؟ إذا كان كذلك نصعد لصفحة المسلسل/الموسم الأم
+        val isEpisodeUrl = url.contains("/episode/")
+        if (isEpisodeUrl) {
+            // البحث عن رابط المسلسل أو الموسم في مسار التنقل (Breadcrumbs)
+            val breadcrumbLinks = initialDoc.select("div.breadcrumbs-single a, div.breadcrumbs a, ul#breadcrumbs a")
+            var parentSeasonOrSeriesUrl = breadcrumbLinks.lastOrNull { a ->
+                val href = a.attr("href")
+                href.contains("/season/") || href.contains("/serie/") || href.contains("/series/")
+            }?.attr("href")
 
-                val btn = element.selectFirst("button")
-                val epTitle = btn?.attr("title").takeIf { !it.isNullOrBlank() }
-                    ?: btn?.text()
-                    ?: element.text()
-                    ?: "الحلقة ${epIdx + 1}"
+            // إذا لم نجده في الـ breadcrumbs، نبحث في أزرار وقوائم الصفحة
+            if (parentSeasonOrSeriesUrl == null) {
+                parentSeasonOrSeriesUrl = initialDoc.selectFirst("div.seasons-list a, a[href*='/season/'], a[href*='/serie/'], a[href*='/series/']")?.attr("href")
+            }
 
-                val episodeNumber = getEpisodeNum(epTitle).takeIf { it != 9999 } ?: (epIdx + 1)
-
-                allEpisodes.add(newEpisode(normalizedEpUrl) {
-                    this.name = epTitle.trim()
-                    this.season = seasonNumber
-                    this.episode = episodeNumber
-                    this.data = normalizedEpUrl
-                    this.posterUrl = poster
-                })
+            // الانتقال لصفحة المسلسل/الموسم الأم لجلب كل الحلقات
+            if (!parentSeasonOrSeriesUrl.isNullOrBlank()) {
+                val resolvedParent = normalizeUrl(parentSeasonOrSeriesUrl, url)
+                if (resolvedParent != null) {
+                    try {
+                        val parentDoc = httpGet(resolvedParent)
+                        workingUrl = resolvedParent
+                        workingDoc = parentDoc
+                    } catch (e: Exception) {}
+                }
             }
         }
-    }
-    if (allEpisodes.isEmpty()) {
-        val seasonAnchors = document.select("div.seasons-list li.movieItem a, div.seasons-list a")
-        val candidateSeasonUrls = seasonAnchors.mapNotNull { normalizeUrl(it.attr("href"), url) }.distinct()
 
-        if (candidateSeasonUrls.isNotEmpty()) {
-            val fetched = batchFetch(candidateSeasonUrls.reversed(), concurrency = 8)
-            for ((idx, sUrl) in candidateSeasonUrls.reversed().withIndex()) {
-                val doc = fetched[sUrl] ?: continue
-                val seasonTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
-                val seasonNumber = getSeasonNum(seasonTitle).takeIf { it != 9999 } ?: (idx + 1)
-                val rawImg = doc.selectFirst("meta[property=og:image]")?.attr("content")
-                val seasonImage = rawImg?.let { normalizeUrl(it, sUrl) } ?: poster
+        // 2. استخراج البيانات الوصفية (من الصفحة الأساسية أو صفحة المسلسل المكتشفة)
+        val poster = workingDoc.selectFirst("meta[property=og:image]")?.attr("content")
+            ?: initialDoc.selectFirst("meta[property=og:image]")?.attr("content")
+            ?: workingDoc.selectFirst("div.single-thumbnail img")?.attr("src")
 
-                val eps = extractEpisodesFromSeasonDoc(sUrl, doc)
-                eps.forEach { ep ->
-                    ep.season = seasonNumber
-                    if (ep.posterUrl.isNullOrBlank()) ep.posterUrl = seasonImage
+        val plot = workingDoc.selectFirst("div.singleStory")?.text()?.trim()
+            ?: workingDoc.selectFirst("div.extra-content p")?.text()?.trim()
+            ?: initialDoc.selectFirst("div.singleStory")?.text()?.trim()
+
+        val year = workingDoc.select("div.LeftBox li:has(span:contains(السنه)) a").text().toIntOrNull()
+            ?: initialDoc.select("div.LeftBox li:has(span:contains(السنه)) a").text().toIntOrNull()
+
+        val tags = workingDoc.select("div.LeftBox li:has(span:contains(النوع)) a").map { it.text() }
+
+        val rawTitle = workingDoc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+            ?: initialDoc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+            ?: "EgyDead"
+
+        val cleanTitle = rawTitle.replace(Regex("""(?i)\s*(الموسم|الحلقة|season|episode)\s+.*"""), "").trim()
+
+        val allEpisodes = mutableListOf<CS3Episode>()
+
+        // 3. فحص هل يوجد شريط الحلقات المباشر (Modern Nav)
+        val episodeNav = workingDoc.selectFirst("section.dead-changes-episode-nav") 
+            ?: initialDoc.selectFirst("section.dead-changes-episode-nav")
+
+        if (episodeNav != null) {
+            val groups = episodeNav.select("div.dead-changes-episode-group")
+            groups.reversed().forEachIndexed { index, group ->
+                val groupTitle = group.selectFirst("h3")?.text()?.trim() ?: "الموسم ${index + 1}"
+                val seasonNumber = getSeasonNum(groupTitle).takeIf { it != 9999 } ?: (index + 1)
+
+                val elements = group.select("div.dead-changes-episode-links form, div.dead-changes-episode-links a")
+                elements.forEachIndexed { epIdx, element ->
+                    val epUrl = if (element.tagName() == "form") element.attr("action") else element.attr("href")
+                    val normalizedEpUrl = normalizeUrl(epUrl, workingUrl) ?: return@forEachIndexed
+
+                    val btn = element.selectFirst("button")
+                    val epTitle = btn?.attr("title").takeIf { !it.isNullOrBlank() }
+                        ?: btn?.text()
+                        ?: element.text()
+                        ?: "الحلقة ${epIdx + 1}"
+
+                    val episodeNumber = getEpisodeNum(epTitle).takeIf { it != 9999 } ?: (epIdx + 1)
+
+                    allEpisodes.add(newEpisode(normalizedEpUrl) {
+                        this.name = epTitle.trim()
+                        this.season = seasonNumber
+                        this.episode = episodeNumber
+                        this.data = normalizedEpUrl
+                        this.posterUrl = poster
+                    })
                 }
-                allEpisodes.addAll(eps)
+            }
+        }
+
+        // 4. إذا لم نجد في الشريط المباشر، نفحص صفحات المواسم التقليدية
+        if (allEpisodes.isEmpty()) {
+            val seasonAnchors = workingDoc.select("div.seasons-list li.movieItem a, div.seasons-list a")
+            val candidateSeasonUrls = seasonAnchors.mapNotNull { normalizeUrl(it.attr("href"), workingUrl) }.distinct()
+
+            if (candidateSeasonUrls.isNotEmpty()) {
+                val fetched = batchFetch(candidateSeasonUrls.reversed(), concurrency = 8)
+                for ((idx, sUrl) in candidateSeasonUrls.reversed().withIndex()) {
+                    val doc = fetched[sUrl] ?: continue
+                    val seasonTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+                    val seasonNumber = getSeasonNum(seasonTitle).takeIf { it != 9999 } ?: (idx + 1)
+                    val rawImg = doc.selectFirst("meta[property=og:image]")?.attr("content")
+                    val seasonImage = rawImg?.let { normalizeUrl(it, sUrl) } ?: poster
+
+                    val eps = extractEpisodesFromSeasonDoc(sUrl, doc)
+                    eps.forEach { ep ->
+                        ep.season = seasonNumber
+                        if (ep.posterUrl.isNullOrBlank()) ep.posterUrl = seasonImage
+                    }
+                    allEpisodes.addAll(eps)
+                }
+            } else {
+                // محاولة استخراج الحلقات من الصفحة الحالية
+                allEpisodes.addAll(extractEpisodesFromSeasonDoc(workingUrl, workingDoc))
+            }
+        }
+
+        // 5. صمام أمان الحلقات (Safety Net): إذا كان الرابط أصلاً لحلقة وفشلت كل محاولات جلب باقي الحلقات
+        if (allEpisodes.isEmpty() && isEpisodeUrl) {
+            val epNum = getEpisodeNum(rawTitle).takeIf { it != 9999 } ?: 1
+            allEpisodes.add(newEpisode(url) {
+                this.name = rawTitle
+                this.season = 1
+                this.episode = epNum
+                this.data = url
+                this.posterUrl = poster
+            })
+        }
+
+        // ==========================================
+        // 6. القرار النهائي:
+        // ==========================================
+        return if (allEpisodes.isNotEmpty()) {
+            // مسلسل مع كل حلقاته
+            newTvSeriesLoadResponse(cleanTitle, workingUrl, TvType.TvSeries, allEpisodes.distinctBy { it.data }) {
+                this.posterUrl = poster
+                this.posterHeaders = imageHeaders
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+                this.recommendations = parseRecommendations(workingDoc, workingUrl)
             }
         } else {
-            allEpisodes.addAll(extractEpisodesFromSeasonDoc(url, document))
+            // فيلم بكل تأكيد
+            newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
+                this.posterUrl = poster
+                this.posterHeaders = imageHeaders
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+                this.recommendations = parseRecommendations(initialDoc, url)
+            }
         }
     }
-    val cleanTitle = title.replace(Regex("""\s*(الموسم|الحلقة)\s+.*"""), "").trim()
-
-    return if (allEpisodes.isNotEmpty()) {
-        newTvSeriesLoadResponse(cleanTitle, url, TvType.TvSeries, allEpisodes.distinctBy { it.data }) {
-            this.posterUrl = poster
-            this.posterHeaders = imageHeaders
-            this.plot = plot
-            this.year = year
-            this.tags = tags
-            this.recommendations = parseRecommendations(document, url)
-        }
-    } else {
-        newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
-            this.posterUrl = poster
-            this.posterHeaders = imageHeaders
-            this.plot = plot
-            this.year = year
-            this.tags = tags
-            this.recommendations = parseRecommendations(document, url)
-        }
-    }
-}
     private data class MirrorItem(val link: String, val driver: String?, val label: String?)
 
 private suspend fun processMegamax(
