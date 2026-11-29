@@ -55,8 +55,6 @@ object EgyDeadMegaServer {
 
     private val nodeCache = ConcurrentHashMap<String, MegaNodeEntry>()
     private val keyRegistry = ConcurrentHashMap<String, MegaKeySpec>()
-
-    // عميل عادي مع التحقق من الشهادات (بدون trust-all)
     private val streamHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .followRedirects(true)
