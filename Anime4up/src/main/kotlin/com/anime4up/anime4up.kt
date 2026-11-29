@@ -395,8 +395,9 @@ class Anime4up : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val res = safeGet(data)
-        val finalUrl = res.url // الرابط النهائي بعد التحويل (مثل 4o.nt2ja8i.shop)
+        val finalUrl = res.url
         val doc = res.document
+
         val uri = URI(finalUrl)
         val origin = "${uri.scheme}://${uri.host}"
         val endpoint = if (finalUrl.contains("?")) {
@@ -404,11 +405,46 @@ class Anime4up : MainAPI() {
         } else {
             "${finalUrl.trimEnd('/')}/?a4sl_media=1"
         }
+
         val episodeId = doc.selectFirst("#ep-comments")?.attr("data-ep")
             ?: Regex("""episodeId\s*=\s*(\d+)""").find(doc.html())?.groupValues?.get(1)
 
         val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-        val semaphore = Semaphore(6)
+        val semaphore = Semaphore(8)
+
+        // دالة موحدة لاستخراج الروابط بالترتيب كما في EgyDead
+        suspend fun processSingleLink(targetUrl: String, serverName: String?) {
+            if (targetUrl.isBlank() || !seenLinks.add(targetUrl)) return
+
+            var linkEmitted = false
+            // معترض لتسجيل ما إذا نجح الاستخراج
+            val interceptedCallback: (ExtractorLink) -> Unit = { link ->
+                linkEmitted = true
+                callback(link)
+            }
+
+            // 1. تجربة UniversalExtractor أولاً (مثل EgyDead)
+            try {
+                UniversalExtractor.extract(targetUrl, finalUrl, subtitleCallback, interceptedCallback, serverName)
+            } catch (e: Exception) {
+                log("UNIVERSAL", "Failed on $targetUrl: $e")
+            }
+
+            // 2. إذا لم يستخرج UniversalExtractor، نجرب مستخرج CloudStream الأساسي
+            if (!linkEmitted) {
+                try {
+                    val loaded = loadExtractor(targetUrl, finalUrl, subtitleCallback, interceptedCallback)
+                    if (loaded) linkEmitted = true
+                } catch (e: Exception) {}
+            }
+
+            // 3. إذا لم ينجح أي منهما، نجرب المشغل الداخلي للموقع VnxPlayer
+            if (!linkEmitted) {
+                try {
+                    processVnxPlayer(targetUrl, finalUrl, subtitleCallback, callback)
+                } catch (e: Exception) {}
+            }
+        }
 
         supervisorScope {
             val watchTasks = doc.select("ul#episode-servers li[data-watch]").map { li ->
@@ -416,11 +452,12 @@ class Anime4up : MainAPI() {
                     semaphore.withPermit {
                         try {
                             val rawWatch = li.attr("data-watch").trim()
+                            val serverName = li.selectFirst(".watch-server-name")?.text()?.trim()
                             var serverUrl: String? = null
+
                             if (rawWatch.startsWith("http://") || rawWatch.startsWith("https://")) {
                                 serverUrl = rawWatch
-                            } 
-                            else if (rawWatch.isNotEmpty() && episodeId != null) {
+                            } else if (rawWatch.isNotEmpty() && episodeId != null) {
                                 val apiHeaders = mapOf(
                                     "Origin" to origin,
                                     "Referer" to finalUrl,
@@ -444,19 +481,14 @@ class Anime4up : MainAPI() {
                             }
 
                             if (!serverUrl.isNullOrBlank()) {
-                                val linksToProcess = if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
-                                    processMegabox(serverUrl, finalUrl)
-                                } else {
-                                    listOf(serverUrl)
-                                }
-
-                                linksToProcess.forEach { link ->
-                                    if (link.isNotBlank() && seenLinks.add(link)) {
-                                        val loaded = loadExtractor(link, finalUrl, subtitleCallback, callback)
-                                        if (!loaded) {
-                                            processVnxPlayer(link, finalUrl, subtitleCallback, callback)
-                                        }
+                                // فك روابط Megamax / Share4max إذا وجدت
+                                if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
+                                    val mirrors = processMegabox(serverUrl, finalUrl)
+                                    mirrors.forEach { mirrorLink ->
+                                        processSingleLink(mirrorLink, serverName)
                                     }
+                                } else {
+                                    processSingleLink(serverUrl, serverName)
                                 }
                             }
                         } catch (e: Exception) {
@@ -465,20 +497,19 @@ class Anime4up : MainAPI() {
                     }
                 }
             }
+
+            // معالجة روابط التحميل (إذا وجدت روابط عادية)
             val downloadTasks = doc.select("div.download-list table.table tbody tr").map { tr ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         try {
                             val downloadLink = tr.selectFirst("td.td-link a")?.attr("href")
+                            val serverName = tr.selectFirst("td.td-server .server-name")?.text()?.trim()
 
-                            if (!downloadLink.isNullOrBlank() && downloadLink.startsWith("http") && seenLinks.add(downloadLink)) {
-                                val loaded = loadExtractor(downloadLink, finalUrl, subtitleCallback, callback)
-                                if (!loaded) {
-                                    processVnxPlayer(downloadLink, finalUrl, subtitleCallback, callback)
-                                }
+                            if (!downloadLink.isNullOrBlank() && downloadLink.startsWith("http")) {
+                                processSingleLink(downloadLink, serverName)
                             }
-                        } catch (e: Exception) {
-                        }
+                        } catch (e: Exception) {}
                     }
                 }
             }
