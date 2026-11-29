@@ -571,6 +571,7 @@ private suspend fun processMegamax(
         )
 
         val streamJson = parseJson<MegamaxInertiaResponse>(streamRes.text)
+
         val mirrorItems = mutableListOf<MirrorItem>()
         streamJson.props?.streams?.data?.forEach { quality ->
             quality.mirrors?.forEach { mirror ->
@@ -582,36 +583,39 @@ private suspend fun processMegamax(
             }
         }
 
-        var extractedAny = false
+        val extractedAny = java.util.concurrent.atomic.AtomicBoolean(false)
+
         coroutineScope {
             mirrorItems.distinctBy { it.link }.map { item ->
                 async(Dispatchers.IO) {
                     try {
-                        val q = com.egydead.ArabicExtractorUtils.parseQuality(item.label)
+                        val q = ArabicExtractorUtils.parseQuality(item.label)
                         val labelShort = item.label?.substringBefore(" ")?.trim().orEmpty()
 
-                        var ok = false
-                        val cb: (ExtractorLink) -> Unit = { link ->
-                            ok = true
-                            callback(
-                                if (q > 0) {
-                                    newExtractorLink(
-                                        link.source,
-                                        if (labelShort.isNotBlank()) "${link.name} $labelShort" else link.name,
-                                        link.url,
-                                        link.type
-                                    ) {
-                                        this.referer = link.referer
-                                        this.quality = q
-                                        this.headers = link.headers
-                                        this.extractorData = link.extractorData
-                                    }
-                                } else link
-                            )
-                        }
+                        val collected = java.util.concurrent.CopyOnWriteArrayList<ExtractorLink>()
+                        val cb: (ExtractorLink) -> Unit = { collected.add(it) }
+
                         UniversalExtractor.extract(item.link, iframeUrl, subtitleCallback, cb, item.driver)
-                        if (!ok) loadExtractor(item.link, iframeUrl, subtitleCallback, cb)
-                        if (ok) extractedAny = true
+                        if (collected.isEmpty()) {
+                            loadExtractor(item.link, iframeUrl, subtitleCallback, cb)
+                        }
+
+                        collected.forEach { link ->
+                            val finalLink = if (q > 0) {
+                                newExtractorLink(
+                                    link.source,
+                                    if (labelShort.isNotBlank()) "${link.name} $labelShort" else link.name,
+                                    link.url,
+                                    link.type
+                                ) {
+                                    this.referer = link.referer
+                                    this.quality = q
+                                    this.headers = link.headers
+                                }
+                            } else link
+                            callback(finalLink)
+                            extractedAny.set(true)
+                        }
                     } catch (e: Exception) {
                         log("MEGAMAX", "mirror failed ${item.link}: $e")
                     }
@@ -619,7 +623,7 @@ private suspend fun processMegamax(
             }.awaitAll()
         }
 
-        extractedAny
+        extractedAny.get()
     } catch (e: Exception) {
         log("MEGAMAX", "failed: $e")
         false
