@@ -33,6 +33,7 @@ class Anime4up : MainAPI() {
     private var savedCookies: String? = null
     private val cfMutex = Mutex()
     private val userAgent = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
+    private val megaRegex = Regex("""mega\.(?:nz|co\.nz)/""", RegexOption.IGNORE_CASE)
 
     private fun log(tag: String, msg: String) {
         println("Anime4upDebug | [$tag] -> $msg")
@@ -413,6 +414,16 @@ class Anime4up : MainAPI() {
         val semaphore = Semaphore(8)
         suspend fun processSingleLink(targetUrl: String, serverName: String?) {
             if (targetUrl.isBlank() || !seenLinks.add(targetUrl)) return
+
+            // ميجا: مباشرة للمستخرج المحلي بدون المرور على UniversalExtractor
+            if (megaRegex.containsMatchIn(targetUrl)) {
+                try {
+                    ArabicMegaNzExtractor().getUrl(targetUrl, finalUrl, subtitleCallback, callback)
+                } catch (e: Exception) {
+                    log("MEGA", "Failed on $targetUrl: $e")
+                }
+                return
+            }
 
             var linkEmitted = false
             val interceptedCallback: (ExtractorLink) -> Unit = { link ->
