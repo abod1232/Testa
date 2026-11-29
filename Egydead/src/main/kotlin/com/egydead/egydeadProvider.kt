@@ -370,23 +370,16 @@ class EgyDead(val context: Context) : MainAPI() {
 
         var workingUrl = url
         var workingDoc = initialDoc
-
-        // 1. فحص هل الرابط هو رابط حلقة؟ إذا كان كذلك نصعد لصفحة المسلسل/الموسم الأم
         val isEpisodeUrl = url.contains("/episode/")
         if (isEpisodeUrl) {
-            // البحث عن رابط المسلسل أو الموسم في مسار التنقل (Breadcrumbs)
             val breadcrumbLinks = initialDoc.select("div.breadcrumbs-single a, div.breadcrumbs a, ul#breadcrumbs a")
             var parentSeasonOrSeriesUrl = breadcrumbLinks.lastOrNull { a ->
                 val href = a.attr("href")
                 href.contains("/season/") || href.contains("/serie/") || href.contains("/series/")
             }?.attr("href")
-
-            // إذا لم نجده في الـ breadcrumbs، نبحث في أزرار وقوائم الصفحة
             if (parentSeasonOrSeriesUrl == null) {
                 parentSeasonOrSeriesUrl = initialDoc.selectFirst("div.seasons-list a, a[href*='/season/'], a[href*='/serie/'], a[href*='/series/']")?.attr("href")
             }
-
-            // الانتقال لصفحة المسلسل/الموسم الأم لجلب كل الحلقات
             if (!parentSeasonOrSeriesUrl.isNullOrBlank()) {
                 val resolvedParent = normalizeUrl(parentSeasonOrSeriesUrl, url)
                 if (resolvedParent != null) {
@@ -398,8 +391,6 @@ class EgyDead(val context: Context) : MainAPI() {
                 }
             }
         }
-
-        // 2. استخراج البيانات الوصفية (من الصفحة الأساسية أو صفحة المسلسل المكتشفة)
         val poster = workingDoc.selectFirst("meta[property=og:image]")?.attr("content")
             ?: initialDoc.selectFirst("meta[property=og:image]")?.attr("content")
             ?: workingDoc.selectFirst("div.single-thumbnail img")?.attr("src")
@@ -420,8 +411,6 @@ class EgyDead(val context: Context) : MainAPI() {
         val cleanTitle = rawTitle.replace(Regex("""(?i)\s*(الموسم|الحلقة|season|episode)\s+.*"""), "").trim()
 
         val allEpisodes = mutableListOf<CS3Episode>()
-
-        // 3. فحص هل يوجد شريط الحلقات المباشر (Modern Nav)
         val episodeNav = workingDoc.selectFirst("section.dead-changes-episode-nav") 
             ?: initialDoc.selectFirst("section.dead-changes-episode-nav")
 
@@ -454,8 +443,6 @@ class EgyDead(val context: Context) : MainAPI() {
                 }
             }
         }
-
-        // 4. إذا لم نجد في الشريط المباشر، نفحص صفحات المواسم التقليدية
         if (allEpisodes.isEmpty()) {
             val seasonAnchors = workingDoc.select("div.seasons-list li.movieItem a, div.seasons-list a")
             val candidateSeasonUrls = seasonAnchors.mapNotNull { normalizeUrl(it.attr("href"), workingUrl) }.distinct()
@@ -477,12 +464,9 @@ class EgyDead(val context: Context) : MainAPI() {
                     allEpisodes.addAll(eps)
                 }
             } else {
-                // محاولة استخراج الحلقات من الصفحة الحالية
                 allEpisodes.addAll(extractEpisodesFromSeasonDoc(workingUrl, workingDoc))
             }
         }
-
-        // 5. صمام أمان الحلقات (Safety Net): إذا كان الرابط أصلاً لحلقة وفشلت كل محاولات جلب باقي الحلقات
         if (allEpisodes.isEmpty() && isEpisodeUrl) {
             val epNum = getEpisodeNum(rawTitle).takeIf { it != 9999 } ?: 1
             allEpisodes.add(newEpisode(url) {
@@ -493,12 +477,7 @@ class EgyDead(val context: Context) : MainAPI() {
                 this.posterUrl = poster
             })
         }
-
-        // ==========================================
-        // 6. القرار النهائي:
-        // ==========================================
         return if (allEpisodes.isNotEmpty()) {
-            // مسلسل مع كل حلقاته
             newTvSeriesLoadResponse(cleanTitle, workingUrl, TvType.TvSeries, allEpisodes.distinctBy { it.data }) {
                 this.posterUrl = poster
                 this.posterHeaders = imageHeaders
@@ -508,7 +487,6 @@ class EgyDead(val context: Context) : MainAPI() {
                 this.recommendations = parseRecommendations(workingDoc, workingUrl)
             }
         } else {
-            // فيلم بكل تأكيد
             newMovieLoadResponse(cleanTitle, url, TvType.Movie, url) {
                 this.posterUrl = poster
                 this.posterHeaders = imageHeaders
