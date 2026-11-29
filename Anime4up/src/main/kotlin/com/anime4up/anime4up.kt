@@ -411,34 +411,25 @@ class Anime4up : MainAPI() {
 
         val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val semaphore = Semaphore(8)
-
-        // دالة موحدة لاستخراج الروابط بالترتيب كما في EgyDead
         suspend fun processSingleLink(targetUrl: String, serverName: String?) {
             if (targetUrl.isBlank() || !seenLinks.add(targetUrl)) return
 
             var linkEmitted = false
-            // معترض لتسجيل ما إذا نجح الاستخراج
             val interceptedCallback: (ExtractorLink) -> Unit = { link ->
                 linkEmitted = true
                 callback(link)
             }
-
-            // 1. تجربة UniversalExtractor أولاً (مثل EgyDead)
             try {
                 UniversalExtractor.extract(targetUrl, finalUrl, subtitleCallback, interceptedCallback, serverName)
             } catch (e: Exception) {
                 log("UNIVERSAL", "Failed on $targetUrl: $e")
             }
-
-            // 2. إذا لم يستخرج UniversalExtractor، نجرب مستخرج CloudStream الأساسي
             if (!linkEmitted) {
                 try {
                     val loaded = loadExtractor(targetUrl, finalUrl, subtitleCallback, interceptedCallback)
                     if (loaded) linkEmitted = true
                 } catch (e: Exception) {}
             }
-
-            // 3. إذا لم ينجح أي منهما، نجرب المشغل الداخلي للموقع VnxPlayer
             if (!linkEmitted) {
                 try {
                     processVnxPlayer(targetUrl, finalUrl, subtitleCallback, callback)
@@ -481,7 +472,6 @@ class Anime4up : MainAPI() {
                             }
 
                             if (!serverUrl.isNullOrBlank()) {
-                                // فك روابط Megamax / Share4max إذا وجدت
                                 if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
                                     val mirrors = processMegabox(serverUrl, finalUrl)
                                     mirrors.forEach { mirrorLink ->
@@ -497,8 +487,6 @@ class Anime4up : MainAPI() {
                     }
                 }
             }
-
-            // معالجة روابط التحميل (إذا وجدت روابط عادية)
             val downloadTasks = doc.select("div.download-list table.table tbody tr").map { tr ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
