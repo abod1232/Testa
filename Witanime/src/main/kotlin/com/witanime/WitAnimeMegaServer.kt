@@ -1,14 +1,7 @@
 package com.witanime
 
+import android.annotation.SuppressLint
 import android.util.Base64
-import android.util.Log
-import com.lagradost.cloudstream3.SubtitleFile
-import com.lagradost.cloudstream3.app
-import com.lagradost.cloudstream3.utils.ExtractorApi
-import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.Qualities
-import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,20 +18,26 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 /**
- * بروكسي محلي 127.0.0.1 يفك تشفير AES-128-CTR لملفات MEGA أثناء التشغيل ويدعم Range.
+ * Local `127.0.0.1` on-the-fly AES-128-CTR decrypting HTTP Range proxy for MEGA.nz video embeds.
+ * Fully self-contained without external network helpers.
  */
-object EgyDeadMegaServer {
+object WitAnimeMegaServer {
 
-    private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-    
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
     data class MegaKeySpec(
         val fileId: String,
         val rawKeyToken: String,
@@ -55,8 +54,24 @@ object EgyDeadMegaServer {
 
     private val nodeCache = ConcurrentHashMap<String, MegaNodeEntry>()
     private val keyRegistry = ConcurrentHashMap<String, MegaKeySpec>()
+
+    @SuppressLint("CustomX509TrustManager")
+    private val trustAllManager = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+
+    private val trustAllSslSocketFactory by lazy {
+        val sslContext = SSLContext.getInstance("TLS")
+        sslContext.init(null, arrayOf<TrustManager>(trustAllManager), SecureRandom())
+        sslContext.socketFactory
+    }
+
     private val streamHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .sslSocketFactory(trustAllSslSocketFactory, trustAllManager)
+            .hostnameVerifier { _, _ -> true }
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -74,7 +89,7 @@ object EgyDeadMegaServer {
     private var serverSocket: ServerSocket? = null
 
     private val workerPool = Executors.newCachedThreadPool { r ->
-        Thread(r, "EgyDead-MegaProxy").apply { isDaemon = true }
+        Thread(r, "WitAnime-MegaProxy").apply { isDaemon = true }
     }
 
     private val FILE_EMBED_REGEX =
@@ -110,7 +125,9 @@ object EgyDeadMegaServer {
                     .array()
                 MegaKeySpec(fileId, keyToken, aesKey, nonce)
             }
-            raw.size >= 16 -> MegaKeySpec(fileId, keyToken, raw.copyOfRange(0, 16), ByteArray(8))
+            raw.size >= 16 -> {
+                MegaKeySpec(fileId, keyToken, raw.copyOfRange(0, 16), ByteArray(8))
+            }
             else -> null
         }
     }
@@ -118,7 +135,9 @@ object EgyDeadMegaServer {
     private fun resolveNodeBlocking(fileId: String, forceRefresh: Boolean = false): MegaNodeEntry? {
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
-            nodeCache[fileId]?.let { cached -> if (cached.expiresAtMs > now) return cached }
+            nodeCache[fileId]?.let { cached ->
+                if (cached.expiresAtMs > now) return cached
+            }
         }
         return try {
             val payload = """[{"a":"g","g":1,"ssl":2,"p":"$fileId"}]"""
@@ -133,13 +152,15 @@ object EgyDeadMegaServer {
                 if (!resp.isSuccessful) return null
                 val body = resp.body?.string()?.trim() ?: return null
                 if (!body.startsWith("[")) return null
-                val obj = JSONArray(body).optJSONObject(0) ?: return null
+                val arr = JSONArray(body)
+                val obj = arr.optJSONObject(0) ?: return null
                 val rawDl = obj.optString("g").trim()
                 val size = obj.optLong("s", -1L)
                 if (rawDl.isEmpty() || size <= 0L) return null
+                val httpsDl = rawDl.replaceFirst("http://", "https://").trimEnd('/')
                 val entry = MegaNodeEntry(
                     fileId = fileId,
-                    dlBaseUrl = rawDl.replaceFirst("http://", "https://").trimEnd('/'),
+                    dlBaseUrl = httpsDl,
                     fileSize = size,
                     expiresAtMs = now + 15 * 60_000L
                 )
@@ -154,7 +175,9 @@ object EgyDeadMegaServer {
     @Synchronized
     private fun ensureServerPort(): Int {
         val existing = serverSocket
-        if (existing != null && !existing.isClosed) return existing.localPort
+        if (existing != null && !existing.isClosed) {
+            return existing.localPort
+        }
         val created = ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
         serverSocket = created
         Thread({
@@ -166,14 +189,17 @@ object EgyDeadMegaServer {
                     if (created.isClosed) break
                 }
             }
-        }, "EgyDead-MegaAccept").apply {
+        }, "WitAnime-MegaAccept").apply {
             isDaemon = true
             start()
         }
         return created.localPort
     }
 
-    /** يتحقق من الرابط عبر API ميجا ويرجع رابط http://127.0.0.1:port/... جاهز للمشغّل. */
+    /**
+     * Validates a MEGA embed/file URL against `g.api.mega.co.nz` and returns a local
+     * `http://127.0.0.1:<port>/...` MP4 stream URL ready for ExoPlayer.
+     */
     suspend fun registerMegaStream(embedUrl: String): String? = withContext(Dispatchers.IO) {
         val spec = parseMegaEmbedUrl(embedUrl) ?: return@withContext null
         val node = resolveNodeBlocking(spec.fileId) ?: return@withContext null
@@ -216,7 +242,8 @@ object EgyDeadMegaServer {
                     writeSimpleError(out, 403, "Forbidden")
                     return
                 }
-                val keySpec = keyRegistry[segments[2]]
+                val slotId = segments[2]
+                val keySpec = keyRegistry[slotId]
                 if (keySpec == null) {
                     writeSimpleError(out, 404, "Not Found")
                     return
@@ -251,11 +278,13 @@ object EgyDeadMegaServer {
                             if (parsedStart != null && parsedStart in 0 until totalSize) {
                                 startByte = parsedStart
                                 endByte = right.toLongOrNull()?.coerceAtMost(totalSize - 1L) ?: (totalSize - 1L)
-                                if (endByte >= startByte) hasRange = true
+                                if (endByte >= startByte) {
+                                    hasRange = true
+                                }
                             } else if (parsedStart != null && parsedStart >= totalSize) {
                                 val hdr = "HTTP/1.1 416 Range Not Satisfiable\r\n" +
-                                    "Content-Range: bytes */$totalSize\r\n" +
-                                    "Connection: close\r\n\r\n"
+                                        "Content-Range: bytes */$totalSize\r\n" +
+                                        "Connection: close\r\n\r\n"
                                 out.write(hdr.toByteArray(Charsets.US_ASCII))
                                 out.flush()
                                 return
@@ -282,14 +311,13 @@ object EgyDeadMegaServer {
                     out.flush()
                     return
                 }
-
                 val alignedStart = (startByte / 16L) * 16L
                 val skipBytes = (startByte - alignedStart).toInt()
                 val blockIndex = alignedStart / 16L
 
-                fun openUpstream(target: MegaNodeEntry) = streamHttpClient.newCall(
+                fun openUpstream(targetNode: MegaNodeEntry) = streamHttpClient.newCall(
                     Request.Builder()
-                        .url("${target.dlBaseUrl}/$alignedStart-$endByte")
+                        .url("${targetNode.dlBaseUrl}/$alignedStart-$endByte")
                         .header("User-Agent", USER_AGENT)
                         .build()
                 ).execute()
@@ -319,7 +347,11 @@ object EgyDeadMegaServer {
                         .putLong(blockIndex)
                         .array()
                     val cipher = Cipher.getInstance("AES/CTR/NoPadding")
-                    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keySpec.aesKey16, "AES"), IvParameterSpec(iv16))
+                    cipher.init(
+                        Cipher.DECRYPT_MODE,
+                        SecretKeySpec(keySpec.aesKey16, "AES"),
+                        IvParameterSpec(iv16)
+                    )
 
                     out.write(headerSb.toString().toByteArray(Charsets.US_ASCII))
 
@@ -362,38 +394,5 @@ object EgyDeadMegaServer {
             out.write(resp.toByteArray(Charsets.US_ASCII))
             out.flush()
         }
-    }
-}
-
-class ArabicMegaNzExtractor : ExtractorApi() {
-    override val name = "Mega"
-    override val mainUrl = "https://mega.nz"
-    override val requiresReferer = false
-
-    override suspend fun getUrl(
-        url: String,
-        referer: String?,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ) {
-        val megaUrl = url.trim()
-        if (megaUrl.isBlank() || (!megaUrl.contains("#") && !megaUrl.contains("!"))) {
-            Log.d(TAG, "invalid mega url (no key): $url")
-            return
-        }
-        val localUrl = runCatching { EgyDeadMegaServer.registerMegaStream(megaUrl) }.getOrNull()
-        if (localUrl.isNullOrBlank()) {
-            Log.d(TAG, "failed to resolve mega node for $url")
-            return
-        }
-        callback(
-            newExtractorLink(name, "$name (Direct Stream)", localUrl, ExtractorLinkType.VIDEO) {
-                this.quality = Qualities.P1080.value
-            }
-        )
-    }
-
-    companion object {
-        private const val TAG = "ArabicMegaNz"
     }
 }
