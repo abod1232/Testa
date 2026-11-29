@@ -19,6 +19,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.net.URI
 
+@Serializable
+data class WatchMediaResponse(
+    @SerialName("play") val play: String? = null
+)
+
 class Anime4up : MainAPI() {
     override var mainUrl = "https://w1.anime4up.rest"
     override var name = "Anime4Up"
@@ -389,46 +394,98 @@ class Anime4up : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val doc = safeGet(data).document
+        // 1. جلب الصفحة ومعرفة الرابط الفعلي بعد الـ Redirect
+        val res = safeGet(data)
+        val finalUrl = res.url // الرابط النهائي بعد التحويل (مثل 4o.nt2ja8i.shop)
+        val doc = res.document
+
+        // 2. استخراج الـ Origin ديناميكياً لتفادي خطأ "Origin not allowed"
+        val uri = URI(finalUrl)
+        val origin = "${uri.scheme}://${uri.host}"
+        val endpoint = if (finalUrl.contains("?")) {
+            "${finalUrl.substringBefore("?")}?a4sl_media=1"
+        } else {
+            "${finalUrl.trimEnd('/')}/?a4sl_media=1"
+        }
+
+        // 3. استخراج معرّف الحلقة (episodeId)
+        val episodeId = doc.selectFirst("#ep-comments")?.attr("data-ep")
+            ?: Regex("""episodeId\s*=\s*(\d+)""").find(doc.html())?.groupValues?.get(1)
+
         val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val semaphore = Semaphore(6)
 
         supervisorScope {
+            // معالجة سيرفرات المشاهدة
             val watchTasks = doc.select("ul#episode-servers li[data-watch]").map { li ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         try {
-                            val serverUrl = li.attr("data-watch")
-                            val linksToProcess = if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
-                                processMegabox(serverUrl, data)
-                            } else {
-                                listOf(serverUrl)
+                            val rawWatch = li.attr("data-watch").trim()
+                            var serverUrl: String? = null
+
+                            // إذا كان رابطاً عادياً (للحلقات القديمة)
+                            if (rawWatch.startsWith("http://") || rawWatch.startsWith("https://")) {
+                                serverUrl = rawWatch
+                            } 
+                            // إذا كان هاش مشفراً ونظام A4SL الجديد
+                            else if (rawWatch.isNotEmpty() && episodeId != null) {
+                                val apiHeaders = mapOf(
+                                    "Origin" to origin,
+                                    "Referer" to finalUrl,
+                                    "Accept" to "application/json",
+                                    "Content-Type" to "application/x-www-form-urlencoded;charset=UTF-8",
+                                    "X-Requested-With" to "XMLHttpRequest",
+                                    "User-Agent" to userAgent
+                                )
+
+                                val apiRes = app.post(
+                                    endpoint,
+                                    headers = apiHeaders,
+                                    data = mapOf(
+                                        "ep" to episodeId,
+                                        "kind" to "watch",
+                                        "id" to rawWatch
+                                    )
+                                ).parsedSafe<WatchMediaResponse>()
+
+                                serverUrl = apiRes?.play
                             }
 
-                            linksToProcess.forEach { link ->
-                                if (link.isNotBlank() && seenLinks.add(link)) {
-                                    val loaded = loadExtractor(link, data, subtitleCallback, callback)
-                                    if (!loaded) {
-                                        processVnxPlayer(link, data, subtitleCallback, callback)
+                            if (!serverUrl.isNullOrBlank()) {
+                                val linksToProcess = if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
+                                    processMegabox(serverUrl, finalUrl)
+                                } else {
+                                    listOf(serverUrl)
+                                }
+
+                                linksToProcess.forEach { link ->
+                                    if (link.isNotBlank() && seenLinks.add(link)) {
+                                        val loaded = loadExtractor(link, finalUrl, subtitleCallback, callback)
+                                        if (!loaded) {
+                                            processVnxPlayer(link, finalUrl, subtitleCallback, callback)
+                                        }
                                     }
                                 }
                             }
                         } catch (e: Exception) {
+                            e.printStackTrace()
                         }
                     }
                 }
             }
 
+            // معالجة روابط جدول التحميل (إذا وُجدت)
             val downloadTasks = doc.select("div.download-list table.table tbody tr").map { tr ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         try {
                             val downloadLink = tr.selectFirst("td.td-link a")?.attr("href")
 
-                            if (!downloadLink.isNullOrBlank() && seenLinks.add(downloadLink)) {
-                                val loaded = loadExtractor(downloadLink, data, subtitleCallback, callback)
+                            if (!downloadLink.isNullOrBlank() && downloadLink.startsWith("http") && seenLinks.add(downloadLink)) {
+                                val loaded = loadExtractor(downloadLink, finalUrl, subtitleCallback, callback)
                                 if (!loaded) {
-                                    processVnxPlayer(downloadLink, data, subtitleCallback, callback)
+                                    processVnxPlayer(downloadLink, finalUrl, subtitleCallback, callback)
                                 }
                             }
                         } catch (e: Exception) {
