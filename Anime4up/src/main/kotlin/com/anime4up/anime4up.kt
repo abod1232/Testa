@@ -310,7 +310,6 @@ class Anime4up : MainAPI() {
 
     /**
      * دالة مخصصة لاستخراج السيرفرات الداخلية (VnxPlayer / Anime4up-S1 / S4 / m3u8) والترجمة.
-     * الجودة تُقرأ من أسطر #EXT-X-STREAM-INF في ملف HLS الرئيسي (RESOLUTION).
      */
     private suspend fun processVnxPlayer(
         serverUrl: String,
@@ -329,6 +328,7 @@ class Anime4up : MainAPI() {
 
             val streamRegex = Regex("""let\s+streamUrl\s*=\s*["']([^"']+)["']""")
             val streamUrl = streamRegex.find(html)?.groupValues?.get(1) ?: return false
+
             val playerOrigin = URI(serverUrl).let { "${it.scheme}://${it.host}" }
             val hlsHeaders = mapOf(
                 "Referer" to "$playerOrigin/",
@@ -412,15 +412,30 @@ class Anime4up : MainAPI() {
 
         val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val semaphore = Semaphore(8)
-        suspend fun processSingleLink(targetUrl: String, serverName: String?, quality: Int = 0) {
+
+        // دالة موحدة تأخذ customReferer لدعم إرسال روابط Megamax بالـ Referer الخاص بها
+        suspend fun processSingleLink(
+            targetUrl: String,
+            serverName: String?,
+            quality: Int = 0,
+            customReferer: String? = null
+        ) {
             if (targetUrl.isBlank() || !seenLinks.add(targetUrl)) return
+
+            val effectiveReferer = customReferer ?: finalUrl
+
             val qCallback: (ExtractorLink) -> Unit = { link ->
                 if (quality > 0 && link.quality <= 0) link.quality = quality
+                // التأكد من ضبط الـ referer في الرابط المستخرج إذا كان قادماً من megamax
+                if (customReferer != null && (link.referer.isNullOrBlank() || link.referer == finalUrl)) {
+                    link.referer = customReferer
+                }
                 callback(link)
             }
+
             if (megaRegex.containsMatchIn(targetUrl)) {
                 try {
-                    ArabicMegaNzExtractor().getUrl(targetUrl, finalUrl, subtitleCallback, qCallback)
+                    ArabicMegaNzExtractor().getUrl(targetUrl, effectiveReferer, subtitleCallback, qCallback)
                 } catch (e: Exception) {
                     log("MEGA", "Failed on $targetUrl: $e")
                 }
@@ -432,20 +447,23 @@ class Anime4up : MainAPI() {
                 linkEmitted = true
                 qCallback(link)
             }
+
             try {
-                UniversalExtractor.extract(targetUrl, finalUrl, subtitleCallback, interceptedCallback, serverName)
+                UniversalExtractor.extract(targetUrl, effectiveReferer, subtitleCallback, interceptedCallback, serverName)
             } catch (e: Exception) {
                 log("UNIVERSAL", "Failed on $targetUrl: $e")
             }
+
             if (!linkEmitted) {
                 try {
-                    val loaded = loadExtractor(targetUrl, finalUrl, subtitleCallback, interceptedCallback)
+                    val loaded = loadExtractor(targetUrl, effectiveReferer, subtitleCallback, interceptedCallback)
                     if (loaded) linkEmitted = true
                 } catch (e: Exception) {}
             }
+
             if (!linkEmitted) {
                 try {
-                    processVnxPlayer(targetUrl, finalUrl, subtitleCallback, callback)
+                    processVnxPlayer(targetUrl, effectiveReferer, subtitleCallback, callback)
                 } catch (e: Exception) {}
             }
         }
@@ -485,9 +503,15 @@ class Anime4up : MainAPI() {
                             }
 
                             if (!serverUrl.isNullOrBlank()) {
+                                // هنا: إذا كان السيرفر megamax يتم تمرير serverUrl كـ Referer لجميع روابطه
                                 if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
                                     processMegabox(serverUrl, finalUrl).forEach { m ->
-                                        processSingleLink(m.url, m.driver ?: serverName, m.quality)
+                                        processSingleLink(
+                                            targetUrl = m.url,
+                                            serverName = m.driver ?: serverName,
+                                            quality = m.quality,
+                                            customReferer = serverUrl // <-- استخدام رابط megamax كـ Referer
+                                        )
                                     }
                                 } else {
                                     processSingleLink(serverUrl, serverName)
@@ -499,6 +523,7 @@ class Anime4up : MainAPI() {
                     }
                 }
             }
+
             val downloadTasks = doc.select("div.download-list table.table tbody tr").map { tr ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
