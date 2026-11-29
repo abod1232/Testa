@@ -412,8 +412,6 @@ class Anime4up : MainAPI() {
 
         val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val semaphore = Semaphore(8)
-
-        // دالة موحدة تأخذ customReferer لدعم إرسال روابط Megamax بالـ Referer الخاص بها
         suspend fun processSingleLink(
             targetUrl: String,
             serverName: String?,
@@ -426,7 +424,6 @@ class Anime4up : MainAPI() {
 
             val qCallback: (ExtractorLink) -> Unit = { link ->
                 if (quality > 0 && link.quality <= 0) link.quality = quality
-                // التأكد من ضبط الـ referer في الرابط المستخرج إذا كان قادماً من megamax
                 if (customReferer != null && (link.referer.isNullOrBlank() || link.referer == finalUrl)) {
                     link.referer = customReferer
                 }
@@ -503,7 +500,6 @@ class Anime4up : MainAPI() {
                             }
 
                             if (!serverUrl.isNullOrBlank()) {
-                                // هنا: إذا كان السيرفر megamax يتم تمرير serverUrl كـ Referer لجميع روابطه
                                 if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
                                     processMegabox(serverUrl, finalUrl).forEach { m ->
                                         processSingleLink(
