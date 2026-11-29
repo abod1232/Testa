@@ -244,7 +244,11 @@ class Anime4up : MainAPI() {
     data class Share4maxMirror(@SerialName("link") val link: String?, @SerialName("driver") val driver: String?)
 
     @Serializable
-    data class Share4maxQuality(@SerialName("label") val label: String?, @SerialName("mirrors") val mirrors: List<Share4maxMirror>?)
+    data class Share4maxQuality(
+        @SerialName("label") val label: String?,
+        @SerialName("resolution") val resolution: String?,
+        @SerialName("mirrors") val mirrors: List<Share4maxMirror>?
+    )
 
     @Serializable
     data class Share4maxStreamsData(@SerialName("data") val data: List<Share4maxQuality>?)
@@ -258,18 +262,15 @@ class Anime4up : MainAPI() {
     @Serializable
     data class Share4maxInitialPage(@SerialName("version") val version: String?)
 
-    private suspend fun processMegabox(url: String, referer: String): List<String> {
-        val extractedIframes = mutableListOf<String>()
+    private data class MirrorInfo(val url: String, val driver: String?, val quality: Int)
 
+    private suspend fun processMegabox(url: String, referer: String): List<MirrorInfo> {
+        val out = mutableListOf<MirrorInfo>()
         try {
-            val targetUrl = url
-            val initialResponse = safeGet(targetUrl, referer = referer)
-            val soup = initialResponse.document
+            val soup = safeGet(url, referer = referer).document
             val version = soup.selectFirst("script[data-page=app]")?.html()?.let {
                 parseJson<Share4maxInitialPage>(it).version
-            }
-
-            if (version == null) return emptyList()
+            } ?: return emptyList()
 
             val inertiaHeaders = mapOf(
                 "X-Inertia" to "true",
@@ -278,22 +279,23 @@ class Anime4up : MainAPI() {
                 "X-Inertia-Version" to version,
                 "X-Requested-With" to "XMLHttpRequest"
             )
-            val streamResponse = safeGet(targetUrl, referer = referer, customHeaders = inertiaHeaders)
-            val streamJson = parseJson<Share4maxInertiaResponse>(streamResponse.text)
+            val json = parseJson<Share4maxInertiaResponse>(
+                safeGet(url, referer = referer, customHeaders = inertiaHeaders).text
+            )
 
-            streamJson.props?.streams?.data?.forEach { qualityLevel ->
-                qualityLevel.mirrors?.forEach { mirror ->
-                    mirror.link?.let { link ->
-                        val finalUrl = if (link.startsWith("//")) "https:$link" else link
-                        extractedIframes.add(finalUrl)
-                    }
+            json.props?.streams?.data?.forEach { q ->
+                val height = q.resolution?.substringAfter('x')?.toIntOrNull()
+                    ?: Regex("""(\d{3,4})p""").find(q.label.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+                val quality = height?.let { heightToQuality(it) } ?: Qualities.Unknown.value
+                q.mirrors?.forEach { m ->
+                    val link = m.link ?: return@forEach
+                    out.add(MirrorInfo(if (link.startsWith("//")) "https:$link" else link, m.driver, quality))
                 }
             }
         } catch (e: Exception) {
             e.printStackTrace()
         }
-
-        return extractedIframes
+        return out
     }
 
     private fun heightToQuality(h: Int): Int = when {
@@ -327,6 +329,8 @@ class Anime4up : MainAPI() {
 
             val streamRegex = Regex("""let\s+streamUrl\s*=\s*["']([^"']+)["']""")
             val streamUrl = streamRegex.find(html)?.groupValues?.get(1) ?: return false
+
+            // الـ CDN يتحقق من مصدر صفحة المشغل نفسها وليس من موقع الأنمي
             val playerOrigin = URI(serverUrl).let { "${it.scheme}://${it.host}" }
             val hlsHeaders = mapOf(
                 "Referer" to "$playerOrigin/",
@@ -410,11 +414,19 @@ class Anime4up : MainAPI() {
 
         val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val semaphore = Semaphore(8)
-        suspend fun processSingleLink(targetUrl: String, serverName: String?) {
+        suspend fun processSingleLink(targetUrl: String, serverName: String?, quality: Int = 0) {
             if (targetUrl.isBlank() || !seenLinks.add(targetUrl)) return
+
+            // نضبط جودة المرآة فقط إذا لم يحددها المستخرج نفسه
+            val qCallback: (ExtractorLink) -> Unit = { link ->
+                if (quality > 0 && link.quality <= 0) link.quality = quality
+                callback(link)
+            }
+
+            // ميجا: مباشرة للمستخرج المحلي بدون المرور على UniversalExtractor
             if (megaRegex.containsMatchIn(targetUrl)) {
                 try {
-                    ArabicMegaNzExtractor().getUrl(targetUrl, finalUrl, subtitleCallback, callback)
+                    ArabicMegaNzExtractor().getUrl(targetUrl, finalUrl, subtitleCallback, qCallback)
                 } catch (e: Exception) {
                     log("MEGA", "Failed on $targetUrl: $e")
                 }
@@ -424,7 +436,7 @@ class Anime4up : MainAPI() {
             var linkEmitted = false
             val interceptedCallback: (ExtractorLink) -> Unit = { link ->
                 linkEmitted = true
-                callback(link)
+                qCallback(link)
             }
             try {
                 UniversalExtractor.extract(targetUrl, finalUrl, subtitleCallback, interceptedCallback, serverName)
@@ -480,9 +492,8 @@ class Anime4up : MainAPI() {
 
                             if (!serverUrl.isNullOrBlank()) {
                                 if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
-                                    val mirrors = processMegabox(serverUrl, finalUrl)
-                                    mirrors.forEach { mirrorLink ->
-                                        processSingleLink(mirrorLink, serverName)
+                                    processMegabox(serverUrl, finalUrl).forEach { m ->
+                                        processSingleLink(m.url, m.driver ?: serverName, m.quality)
                                     }
                                 } else {
                                     processSingleLink(serverUrl, serverName)
