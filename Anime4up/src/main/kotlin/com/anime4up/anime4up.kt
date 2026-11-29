@@ -394,12 +394,9 @@ class Anime4up : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // 1. جلب الصفحة ومعرفة الرابط الفعلي بعد الـ Redirect
         val res = safeGet(data)
         val finalUrl = res.url // الرابط النهائي بعد التحويل (مثل 4o.nt2ja8i.shop)
         val doc = res.document
-
-        // 2. استخراج الـ Origin ديناميكياً لتفادي خطأ "Origin not allowed"
         val uri = URI(finalUrl)
         val origin = "${uri.scheme}://${uri.host}"
         val endpoint = if (finalUrl.contains("?")) {
@@ -407,8 +404,6 @@ class Anime4up : MainAPI() {
         } else {
             "${finalUrl.trimEnd('/')}/?a4sl_media=1"
         }
-
-        // 3. استخراج معرّف الحلقة (episodeId)
         val episodeId = doc.selectFirst("#ep-comments")?.attr("data-ep")
             ?: Regex("""episodeId\s*=\s*(\d+)""").find(doc.html())?.groupValues?.get(1)
 
@@ -416,19 +411,15 @@ class Anime4up : MainAPI() {
         val semaphore = Semaphore(6)
 
         supervisorScope {
-            // معالجة سيرفرات المشاهدة
             val watchTasks = doc.select("ul#episode-servers li[data-watch]").map { li ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         try {
                             val rawWatch = li.attr("data-watch").trim()
                             var serverUrl: String? = null
-
-                            // إذا كان رابطاً عادياً (للحلقات القديمة)
                             if (rawWatch.startsWith("http://") || rawWatch.startsWith("https://")) {
                                 serverUrl = rawWatch
                             } 
-                            // إذا كان هاش مشفراً ونظام A4SL الجديد
                             else if (rawWatch.isNotEmpty() && episodeId != null) {
                                 val apiHeaders = mapOf(
                                     "Origin" to origin,
@@ -474,8 +465,6 @@ class Anime4up : MainAPI() {
                     }
                 }
             }
-
-            // معالجة روابط جدول التحميل (إذا وُجدت)
             val downloadTasks = doc.select("div.download-list table.table tbody tr").map { tr ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
