@@ -9,7 +9,6 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.Qualities
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +33,6 @@ class Anime4up : MainAPI() {
     private var savedCookies: String? = null
     private val cfMutex = Mutex()
     private val userAgent = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
-    private val megaRegex = Regex("""mega\.(?:nz|co\.nz)/""", RegexOption.IGNORE_CASE)
 
     private fun log(tag: String, msg: String) {
         println("Anime4upDebug | [$tag] -> $msg")
@@ -296,19 +294,8 @@ class Anime4up : MainAPI() {
         return extractedIframes
     }
 
-    private fun heightToQuality(h: Int): Int = when {
-        h >= 2160 -> Qualities.P2160.value
-        h >= 1440 -> Qualities.P1440.value
-        h >= 1080 -> Qualities.P1080.value
-        h >= 720 -> Qualities.P720.value
-        h >= 480 -> Qualities.P480.value
-        h >= 360 -> Qualities.P360.value
-        else -> Qualities.P240.value
-    }
-
     /**
-     * دالة مخصصة لاستخراج السيرفرات الداخلية (VnxPlayer / Anime4up-S1 / S4 / m3u8) والترجمة.
-     * الجودة تُقرأ من أسطر #EXT-X-STREAM-INF في ملف HLS الرئيسي (RESOLUTION).
+     * دالة مخصصة لاستخراج السيرفرات الداخلية (VnxPlayer / Anime4up-S1 / m3u8) والترجمة
      */
     private suspend fun processVnxPlayer(
         serverUrl: String,
@@ -319,66 +306,80 @@ class Anime4up : MainAPI() {
         return try {
             val res = safeGet(serverUrl, referer = referer)
             val html = res.text
-
             val subRegex = Regex("""["']file["']\s*:\s*["']([^"']+\.vtt[^"']*)["']""")
             subRegex.findAll(html).forEach { match ->
-                subtitleCallback.invoke(SubtitleFile(lang = "Arabic", url = match.groupValues[1]))
+                val subUrl = match.groupValues[1]
+                subtitleCallback.invoke(
+                    SubtitleFile(
+                        lang = "Arabic",
+                        url = subUrl
+                    )
+                )
             }
-
             val streamRegex = Regex("""let\s+streamUrl\s*=\s*["']([^"']+)["']""")
             val streamUrl = streamRegex.find(html)?.groupValues?.get(1) ?: return false
-            val playerOrigin = URI(serverUrl).let { "${it.scheme}://${it.host}" }
-            val hlsHeaders = mapOf(
-                "Referer" to "$playerOrigin/",
-                "Origin" to playerOrigin,
-                "User-Agent" to userAgent
-            )
+            try {
+                val m3u8Res = app.get(streamUrl, headers = mapOf("Referer" to mainUrl), timeout = 15).text
+                if (m3u8Res.contains("#EXTM3U")) {
+                    val lines = m3u8Res.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    var foundQualities = false
 
-            val m3u8Text = runCatching {
-                app.get(streamUrl, headers = hlsHeaders, timeout = 15).text
-            }.getOrNull().orEmpty()
+                    for (i in lines.indices) {
+                        val line = lines[i]
+                        if (line.startsWith("#EXT-X-STREAM-INF")) {
+                            val resMatch = Regex("""RESOLUTION=\d+x(\d+)""").find(line)
+                            val nameMatch = Regex("""NAME="([^"]+)"""").find(line)
+                            val qualityLabel = nameMatch?.groupValues?.get(1)
+                                ?: resMatch?.groupValues?.get(1)?.let { "${it}p" }
+                                ?: "Auto"
 
-            var foundQualities = false
-            if (m3u8Text.contains("#EXT-X-STREAM-INF")) {
-                val lines = m3u8Text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                for (i in lines.indices) {
-                    val line = lines[i]
-                    if (!line.startsWith("#EXT-X-STREAM-INF")) continue
-                    val next = lines.getOrNull(i + 1)?.takeIf { !it.startsWith("#") } ?: continue
+                            if (i + 1 < lines.size && !lines[i + 1].startsWith("#")) {
+                                var qualityUrl = lines[i + 1]
+                                if (!qualityUrl.startsWith("http")) {
+                                    qualityUrl = URI(streamUrl).resolve(qualityUrl).toString()
+                                }
 
-                    val height = Regex("""RESOLUTION=\d+x(\d+)""").find(line)
-                        ?.groupValues?.get(1)?.toIntOrNull()
-                    val qualityUrl = if (next.startsWith("http")) next
-                    else URI(streamUrl).resolve(next).toString()
+                                foundQualities = true
+                                callback.invoke(
+                                    newExtractorLink(
+                                        name = "Anime4Up",
+                                        source = "Anime4Up ($qualityLabel)",
+                                        url = qualityUrl,
+                                        type = ExtractorLinkType.M3U8
+                                    )
+                                )
+                            }
+                        }
+                    }
 
-                    foundQualities = true
+                    if (!foundQualities) {
+                        callback.invoke(
+                            newExtractorLink(
+                                name = "Anime4Up",
+                                source = "Anime4Up (Auto)",
+                                url = streamUrl,
+                                type = ExtractorLinkType.M3U8
+                            )
+                        )
+                    }
+                } else {
                     callback.invoke(
                         newExtractorLink(
-                            source = name,
-                            name = "$name (${height?.let { "${it}p" } ?: "Auto"})",
-                            url = qualityUrl,
+                            name = "Anime4Up",
+                            source = "Anime4Up",
+                            url = streamUrl,
                             type = ExtractorLinkType.M3U8
-                        ) {
-                            this.referer = "$playerOrigin/"
-                            this.quality = height?.let { heightToQuality(it) } ?: Qualities.Unknown.value
-                            this.headers = hlsHeaders
-                        }
+                        )
                     )
                 }
-            }
-
-            if (!foundQualities) {
+            } catch (e: Exception) {
                 callback.invoke(
                     newExtractorLink(
-                        source = name,
-                        name = "$name (Auto)",
+                        name = "Anime4Up",
+                        source = "Anime4Up",
                         url = streamUrl,
                         type = ExtractorLinkType.M3U8
-                    ) {
-                        this.referer = "$playerOrigin/"
-                        this.quality = Qualities.Unknown.value
-                        this.headers = hlsHeaders
-                    }
+                    )
                 )
             }
             true
@@ -393,10 +394,12 @@ class Anime4up : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        // 1. جلب الصفحة ومعرفة الرابط الفعلي بعد الـ Redirect
         val res = safeGet(data)
-        val finalUrl = res.url
+        val finalUrl = res.url // الرابط النهائي بعد التحويل (مثل 4o.nt2ja8i.shop)
         val doc = res.document
 
+        // 2. استخراج الـ Origin ديناميكياً لتفادي خطأ "Origin not allowed"
         val uri = URI(finalUrl)
         val origin = "${uri.scheme}://${uri.host}"
         val endpoint = if (finalUrl.contains("?")) {
@@ -405,57 +408,28 @@ class Anime4up : MainAPI() {
             "${finalUrl.trimEnd('/')}/?a4sl_media=1"
         }
 
+        // 3. استخراج معرّف الحلقة (episodeId)
         val episodeId = doc.selectFirst("#ep-comments")?.attr("data-ep")
             ?: Regex("""episodeId\s*=\s*(\d+)""").find(doc.html())?.groupValues?.get(1)
 
         val seenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-        val semaphore = Semaphore(8)
-        suspend fun processSingleLink(targetUrl: String, serverName: String?) {
-            if (targetUrl.isBlank() || !seenLinks.add(targetUrl)) return
-            if (megaRegex.containsMatchIn(targetUrl)) {
-                try {
-                    ArabicMegaNzExtractor().getUrl(targetUrl, finalUrl, subtitleCallback, callback)
-                } catch (e: Exception) {
-                    log("MEGA", "Failed on $targetUrl: $e")
-                }
-                return
-            }
-
-            var linkEmitted = false
-            val interceptedCallback: (ExtractorLink) -> Unit = { link ->
-                linkEmitted = true
-                callback(link)
-            }
-            try {
-                UniversalExtractor.extract(targetUrl, finalUrl, subtitleCallback, interceptedCallback, serverName)
-            } catch (e: Exception) {
-                log("UNIVERSAL", "Failed on $targetUrl: $e")
-            }
-            if (!linkEmitted) {
-                try {
-                    val loaded = loadExtractor(targetUrl, finalUrl, subtitleCallback, interceptedCallback)
-                    if (loaded) linkEmitted = true
-                } catch (e: Exception) {}
-            }
-            if (!linkEmitted) {
-                try {
-                    processVnxPlayer(targetUrl, finalUrl, subtitleCallback, callback)
-                } catch (e: Exception) {}
-            }
-        }
+        val semaphore = Semaphore(6)
 
         supervisorScope {
+            // معالجة سيرفرات المشاهدة
             val watchTasks = doc.select("ul#episode-servers li[data-watch]").map { li ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         try {
                             val rawWatch = li.attr("data-watch").trim()
-                            val serverName = li.selectFirst(".watch-server-name")?.text()?.trim()
                             var serverUrl: String? = null
 
+                            // إذا كان رابطاً عادياً (للحلقات القديمة)
                             if (rawWatch.startsWith("http://") || rawWatch.startsWith("https://")) {
                                 serverUrl = rawWatch
-                            } else if (rawWatch.isNotEmpty() && episodeId != null) {
+                            } 
+                            // إذا كان هاش مشفراً ونظام A4SL الجديد
+                            else if (rawWatch.isNotEmpty() && episodeId != null) {
                                 val apiHeaders = mapOf(
                                     "Origin" to origin,
                                     "Referer" to finalUrl,
@@ -479,13 +453,19 @@ class Anime4up : MainAPI() {
                             }
 
                             if (!serverUrl.isNullOrBlank()) {
-                                if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
-                                    val mirrors = processMegabox(serverUrl, finalUrl)
-                                    mirrors.forEach { mirrorLink ->
-                                        processSingleLink(mirrorLink, serverName)
-                                    }
+                                val linksToProcess = if (serverUrl.contains("share4max") || serverUrl.contains("megamax")) {
+                                    processMegabox(serverUrl, finalUrl)
                                 } else {
-                                    processSingleLink(serverUrl, serverName)
+                                    listOf(serverUrl)
+                                }
+
+                                linksToProcess.forEach { link ->
+                                    if (link.isNotBlank() && seenLinks.add(link)) {
+                                        val loaded = loadExtractor(link, finalUrl, subtitleCallback, callback)
+                                        if (!loaded) {
+                                            processVnxPlayer(link, finalUrl, subtitleCallback, callback)
+                                        }
+                                    }
                                 }
                             }
                         } catch (e: Exception) {
@@ -494,17 +474,22 @@ class Anime4up : MainAPI() {
                     }
                 }
             }
+
+            // معالجة روابط جدول التحميل (إذا وُجدت)
             val downloadTasks = doc.select("div.download-list table.table tbody tr").map { tr ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         try {
                             val downloadLink = tr.selectFirst("td.td-link a")?.attr("href")
-                            val serverName = tr.selectFirst("td.td-server .server-name")?.text()?.trim()
 
-                            if (!downloadLink.isNullOrBlank() && downloadLink.startsWith("http")) {
-                                processSingleLink(downloadLink, serverName)
+                            if (!downloadLink.isNullOrBlank() && downloadLink.startsWith("http") && seenLinks.add(downloadLink)) {
+                                val loaded = loadExtractor(downloadLink, finalUrl, subtitleCallback, callback)
+                                if (!loaded) {
+                                    processVnxPlayer(downloadLink, finalUrl, subtitleCallback, callback)
+                                }
                             }
-                        } catch (e: Exception) {}
+                        } catch (e: Exception) {
+                        }
                     }
                 }
             }
