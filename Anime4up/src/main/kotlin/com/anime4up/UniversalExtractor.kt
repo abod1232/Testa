@@ -1,4 +1,4 @@
-package com.egydead
+package com.anime4up
 
 import android.util.Base64
 import android.util.Log
