@@ -328,8 +328,6 @@ class EgyDead(val context: Context) : MainAPI() {
             val href = normalizeUrl(a.attr("href"), seasonUrl) ?: continue
 
             if (href.contains("/season/")) continue
-
-            // محاولة سحب الصورة المصغرة الخاصة بالحلقة إن وجدت
             val epThumb = el.selectFirst("img")?.let { img ->
                 img.attr("data-src").takeIf { it.isNotBlank() }
                     ?: img.attr("src").takeIf { it.isNotBlank() }
@@ -379,8 +377,6 @@ class EgyDead(val context: Context) : MainAPI() {
 
         var workingUrl = url
         var workingDoc = initialDoc
-
-        // 1. فحص هل الرابط هو رابط حلقة؟ إذا كان كذلك نصعد لصفحة المسلسل/الموسم الأم
         val isEpisodeUrl = url.contains("/episode/")
         if (isEpisodeUrl) {
             val breadcrumbLinks = initialDoc.select("div.breadcrumbs-single a, div.breadcrumbs a, ul#breadcrumbs a")
@@ -404,8 +400,6 @@ class EgyDead(val context: Context) : MainAPI() {
                 }
             }
         }
-
-        // 2. استخراج البيانات الوصفية وبوستر المسلسل الرئيسي
         val rawPoster = workingDoc.selectFirst("meta[property=og:image]")?.attr("content")
             ?: initialDoc.selectFirst("meta[property=og:image]")?.attr("content")
             ?: workingDoc.selectFirst("div.single-thumbnail img")?.attr("src")
@@ -428,8 +422,6 @@ class EgyDead(val context: Context) : MainAPI() {
         val cleanTitle = rawTitle.replace(Regex("""(?i)\s*(الموسم|الحلقة|season|episode)\s+.*"""), "").trim()
 
         val allEpisodes = mutableListOf<CS3Episode>()
-
-        // 3. فحص شريط الحلقات المباشر (Modern Nav)
         val episodeNav = workingDoc.selectFirst("section.dead-changes-episode-nav") 
             ?: initialDoc.selectFirst("section.dead-changes-episode-nav")
 
@@ -462,8 +454,6 @@ class EgyDead(val context: Context) : MainAPI() {
                 }
             }
         }
-
-        // 4. فحص صفحات المواسم التقليدية
         if (allEpisodes.isEmpty()) {
             val seasonAnchors = workingDoc.select("div.seasons-list li.movieItem a, div.seasons-list a")
             val candidateSeasonUrls = seasonAnchors.mapNotNull { normalizeUrl(it.attr("href"), workingUrl) }.distinct()
@@ -485,7 +475,6 @@ class EgyDead(val context: Context) : MainAPI() {
                     allEpisodes.addAll(eps)
                 }
             } else {
-                // استخراج الحلقات من الصفحة الحالية مع إسناد البوستر
                 val fallbackEps = extractEpisodesFromSeasonDoc(workingUrl, workingDoc)
                 fallbackEps.forEach { ep ->
                     if (ep.posterUrl.isNullOrBlank()) ep.posterUrl = seriesPoster
@@ -493,8 +482,6 @@ class EgyDead(val context: Context) : MainAPI() {
                 allEpisodes.addAll(fallbackEps)
             }
         }
-
-        // 5. صمام أمان الحلقات
         if (allEpisodes.isEmpty() && isEpisodeUrl) {
             val epNum = getEpisodeNum(rawTitle).takeIf { it != 9999 } ?: 1
             allEpisodes.add(newEpisode(url) {
@@ -505,17 +492,11 @@ class EgyDead(val context: Context) : MainAPI() {
                 this.posterUrl = seriesPoster
             })
         }
-
-        // 6. ضمان نهائي ومطلق: أي حلقة بدون بوستر تأخذ بوستر المسلسل تلقائياً
         allEpisodes.forEach { ep ->
             if (ep.posterUrl.isNullOrBlank()) {
                 ep.posterUrl = seriesPoster
             }
         }
-
-        // ==========================================
-        // 7. إرجاع النتيجة النهائية
-        // ==========================================
         return if (allEpisodes.isNotEmpty()) {
             newTvSeriesLoadResponse(cleanTitle, workingUrl, TvType.TvSeries, allEpisodes.distinctBy { it.data }) {
                 this.posterUrl = seriesPoster
