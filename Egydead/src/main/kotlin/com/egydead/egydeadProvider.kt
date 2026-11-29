@@ -56,6 +56,8 @@ data class MegamaxInitialPage(
     @SerialName("version") val version: String? = null,
     @SerialName("component") val component: String? = null
 )
+private data class MirrorItem(val link: String, val driver: String?, val label: String?)
+
 
 class EgyDead(val context: Context) : MainAPI() {
     override var mainUrl = "https://egydead.life/"
@@ -497,8 +499,7 @@ class EgyDead(val context: Context) : MainAPI() {
             }
         }
     }
-    private data class MirrorItem(val link: String, val driver: String?, val label: String?)
-
+    
 private suspend fun processMegamax(
     targetUrl: String,
     referer: String,
