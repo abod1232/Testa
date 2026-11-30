@@ -193,12 +193,12 @@ class LarozaTvProvider : MainAPI() {
                 }
                 try {
                     UniversalExtractor.extract(
-                        url = targetUrl,
-                        referer = larozaReferer,
-                        subtitleCallback = subtitleCallback,
-                        callback = interceptedCallback,
-                        name = serverName
-                    )
+    url = targetUrl,
+    referer = larozaReferer,
+    subtitleCallback = subtitleCallback,
+    callback = interceptedCallback,
+    name = serverName // <--- هنا سبب الخطأ
+)
                 } catch (e: Exception) {}
                 if (!linkEmitted) {
                     val finalUrl = try {
@@ -213,12 +213,12 @@ class LarozaTvProvider : MainAPI() {
                     if (finalUrl != targetUrl) {
                         try {
                             UniversalExtractor.extract(
-                                url = finalUrl,
-                                referer = larozaReferer,
-                                subtitleCallback = subtitleCallback,
-                                callback = interceptedCallback,
-                                name = serverName
-                            )
+    finalUrl,
+    larozaReferer,
+    subtitleCallback,
+    interceptedCallback,
+    serverName
+)
                         } catch (e: Exception) {}
                         targetUrl = finalUrl
                     }
