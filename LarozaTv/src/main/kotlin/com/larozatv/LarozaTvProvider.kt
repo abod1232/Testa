@@ -61,8 +61,6 @@ class LarozaTvProvider : MainAPI() {
             ?.value?.toIntOrNull()
 
         val recommendations = doc.select("#pm-related div.thumbnail").mapNotNull { it.toSearchResult() }
-
-        // جلب الحلقات والمواسم من الأقسام المخصصة (Desktop & Fallback to Mobile)
         val episodes = mutableListOf<Episode>()
         val seasonContainers = doc.select(".SeasonsEpisodes")
 
@@ -85,7 +83,6 @@ class LarozaTvProvider : MainAPI() {
                 }
             }
         } else {
-            // بديل: التحقق من القوائم المنسدلة (Mobile select fallback)
             doc.select("select.episodeoption").forEach { select ->
                 val seasonNum = Regex("\\d+").find(select.id())?.value?.toIntOrNull() ?: 1
                 select.select("option").forEach { opt ->
@@ -134,8 +131,6 @@ class LarozaTvProvider : MainAPI() {
     ): Boolean {
         val doc = app.get(data, headers = defaultHeaders).document
         var found = false
-
-        // استخراج رابط الـ Play أو الـ Embed
         val playerUrls = mutableListOf<String>()
         doc.select("a.xtgo[href], #player a[href*=play.php]").forEach {
             fixUrlNull(it.attr("href"))?.let { u -> playerUrls.add(u) }
@@ -154,7 +149,6 @@ class LarozaTvProvider : MainAPI() {
             if (loadExtractor(targetUrl, data, subtitleCallback, callback)) {
                 found = true
             } else {
-                // جلب صفحة المشغل واستخراج السيرفرات أو ملفات m3u8/mp4 المباشرة
                 val subPage = runCatching { app.get(targetUrl, referer = data, headers = defaultHeaders) }.getOrNull()
                 val subDoc = subPage?.document
                 val subHtml = subPage?.text ?: ""
