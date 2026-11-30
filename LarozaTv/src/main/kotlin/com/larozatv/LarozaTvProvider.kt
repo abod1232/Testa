@@ -129,50 +129,139 @@ class LarozaTvProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val larozaReferer = "$mainUrl/"
+        return try {
+            val larozaReferer = "$mainUrl/"
+            val doc = app.get(data, headers = defaultHeaders).document
 
-        val doc = app.get(data, headers = defaultHeaders).document
-        val serverUrls = mutableListOf<String>()
-        doc.select(".WatchList li[data-embed-url]").forEach { li ->
-            val embedUrl = li.attr("data-embed-url").trim().replace("&amp;", "&")
-            fixUrlNull(embedUrl)?.let { serverUrls.add(it) }
-        }
-        val playLink = doc.selectFirst("a.xtgo[href], a[href*=play.php]")?.attr("href")
-        if (!playLink.isNullOrBlank()) {
-            fixUrlNull(playLink)?.let { fullPlayUrl ->
-                val playDoc = app.get(fullPlayUrl, referer = larozaReferer, headers = defaultHeaders).document
-                playDoc.select(".WatchList li[data-embed-url]").forEach { li ->
-                    val embedUrl = li.attr("data-embed-url").trim().replace("&amp;", "&")
-                    fixUrlNull(embedUrl)?.let { serverUrls.add(it) }
-                }
-                playDoc.select("iframe[src]").forEach { frame ->
-                    fixUrlNull(frame.attr("src"))?.let { serverUrls.add(it) }
+            val allSeenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+            val rawCandidates = mutableListOf<Pair<String, String?>>()
+
+            fun addCandidate(raw: String?, name: String?) {
+                if (raw.isNullOrBlank()) return
+                val cleanLink = raw.trim().replace("&amp;", "&")
+                val normalized = fixUrlNull(cleanLink)?.trimEnd('/') ?: return
+                if (normalized.startsWith("http") && allSeenLinks.add(normalized)) {
+                    rawCandidates.add(Pair(normalized, name))
                 }
             }
-        }
-        doc.select("#video-wrapper iframe[src], #Playerholder iframe[src], iframe[src]").forEach { frame ->
-            fixUrlNull(frame.attr("src"))?.let { serverUrls.add(it) }
-        }
-        Regex("""embed_url\s*:\s*["']([^"']+)["']""").find(doc.html())?.let {
-            val u = it.groupValues[1].replace("\\/", "/")
-            fixUrlNull(u)?.let { validUrl -> serverUrls.add(validUrl) }
-        }
 
-        var found = false
-        val cleanServers = serverUrls.distinct().filter { it.startsWith("http") }
+            // 1. استخراج السيرفرات من قائمة WatchList
+            doc.select(".WatchList li[data-embed-url]").forEach { li ->
+                val serverName = li.selectFirst("strong, a, span")?.text()?.trim()
+                    ?: "سيرفر ${li.attr("data-embed-id")}"
+                addCandidate(li.attr("data-embed-url"), serverName)
+            }
 
-        cleanServers.forEach { serverUrl ->
-            val extracted = loadExtractor(serverUrl, larozaReferer, subtitleCallback, callback)
-            if (extracted) {
-                found = true
-            } else {
-                if (extractDirect(serverUrl, larozaReferer, callback)) {
-                    found = true
+            // 2. فحص صفحة play.php إن وُجدت
+            val playLink = doc.selectFirst("a.xtgo[href], a[href*=play.php]")?.attr("href")
+            if (!playLink.isNullOrBlank()) {
+                fixUrlNull(playLink)?.let { fullPlayUrl ->
+                    try {
+                        val playDoc = app.get(fullPlayUrl, referer = larozaReferer, headers = defaultHeaders).document
+                        playDoc.select(".WatchList li[data-embed-url]").forEach { li ->
+                            val serverName = li.selectFirst("strong, a, span")?.text()?.trim()
+                                ?: "سيرفر ${li.attr("data-embed-id")}"
+                            addCandidate(li.attr("data-embed-url"), serverName)
+                        }
+                        playDoc.select("iframe[src]").forEach { frame ->
+                            addCandidate(frame.attr("src"), "Iframe Play")
+                        }
+                    } catch (e: Exception) {}
                 }
             }
-        }
 
-        return found
+            // 3. استخراج iframes من الصفحة الأساسية
+            doc.select("#video-wrapper iframe[src], #Playerholder iframe[src], iframe[src]").forEach { frame ->
+                val src = frame.attr("data-src").ifBlank { frame.attr("src") }
+                addCandidate(src, "Iframe Main")
+            }
+
+            // 4. استخراج embed_url من كود الجافاسكربت
+            Regex("""embed_url\s*:\s*["']([^"']+)["']""").find(doc.html())?.let {
+                val u = it.groupValues[1].replace("\\/", "/")
+                addCandidate(u, "Embed JS")
+            }
+
+            val candidates = rawCandidates.toList()
+            val semaphore = Semaphore(8)
+
+            suspend fun prepareAndSendParallel(linkRaw: String, serverName: String?): Boolean {
+                var targetUrl = linkRaw
+                var linkEmitted = false
+
+                val interceptedCallback: (ExtractorLink) -> Unit = { l ->
+                    linkEmitted = true
+                    callback(l)
+                }
+
+                // المرحلة 1: UniversalExtractor مع تمرير الـ Referer والسيرفر
+                try {
+                    UniversalExtractor.extract(
+                        url = targetUrl,
+                        referer = larozaReferer,
+                        subtitleCallback = subtitleCallback,
+                        callback = interceptedCallback,
+                        name = serverName
+                    )
+                } catch (e: Exception) {}
+
+                // المرحلة 2: محاولة تتبع Redirect إذا لم يتم استخراج روابط
+                if (!linkEmitted) {
+                    val finalUrl = try {
+                        app.get(
+                            targetUrl,
+                            headers = mapOf("Referer" to larozaReferer, "User-Agent" to defaultHeaders["User-Agent"]!!),
+                            timeout = 8,
+                            allowRedirects = true
+                        ).url
+                    } catch (e: Exception) { targetUrl }
+
+                    if (finalUrl != targetUrl) {
+                        try {
+                            UniversalExtractor.extract(
+                                url = finalUrl,
+                                referer = larozaReferer,
+                                subtitleCallback = subtitleCallback,
+                                callback = interceptedCallback,
+                                name = serverName
+                            )
+                        } catch (e: Exception) {}
+                        targetUrl = finalUrl
+                    }
+                }
+
+                // المرحلة 3: loadExtractor كـ Fallback
+                if (!linkEmitted) {
+                    try {
+                        loadExtractor(targetUrl, larozaReferer, subtitleCallback, interceptedCallback)
+                    } catch (e: Exception) {}
+                }
+
+                // المرحلة 4: استخراج يدوي للملفات المباشرة (m3u8 / mp4) في حال فشل المستخرجات
+                if (!linkEmitted) {
+                    try {
+                        extractDirect(targetUrl, larozaReferer, interceptedCallback)
+                    } catch (e: Exception) {}
+                }
+
+                return linkEmitted
+            }
+
+            // تشغيل المعالجة بالتوازي لجميع السيرفرات
+            coroutineScope {
+                candidates.map { pair ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            prepareAndSendParallel(pair.first, pair.second)
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            candidates.isNotEmpty()
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private suspend fun extractDirect(
