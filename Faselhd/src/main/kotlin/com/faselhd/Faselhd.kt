@@ -42,6 +42,7 @@ import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
+import androidx.core.graphics.PathParser
 
 import androidx.appcompat.app.AppCompatActivity
 
