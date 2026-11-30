@@ -54,21 +54,15 @@ class LarozaTvProvider : MainAPI() {
         } catch (e: Exception) {
             return@coroutineScope null
         }
-
-        // استخدام محدد واحد فقط لمنع قراءة العنصر وأبنائه معاً
         val items = doc.select("ul.pm-ul-browse-videos > li")
             .mapNotNull { it.toSearchResult() }
             .distinctBy { it.url }
-
-        // التحقق من وجود صفحة تالية (إذا وجد زر الصفحة التالية أو رابط الصفحة التالية في ترقيم الصفحات)
         val hasNext = doc.select("ul.pagination li a").any {
             it.attr("href").contains("page=${page + 1}")
         } || (items.size >= 12) // احتياطياً في حال كانت القائمة مكتملة
 
         newSearchResponseList(items, hasNext = hasNext)
     }
-
-    // لضمان التوافق مع دوال البحث القديمة في Cloudstream
     override suspend fun search(query: String): List<SearchResponse> {
         return search(query, 1)?.items ?: emptyList()
     }
