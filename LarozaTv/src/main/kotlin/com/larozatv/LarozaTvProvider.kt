@@ -61,8 +61,6 @@ class LarozaTvProvider : MainAPI() {
             ?.value?.toIntOrNull()
 
         val recommendations = doc.select("#pm-related div.thumbnail").mapNotNull { it.toSearchResult() }
-
-        // استخراج جميع المواسم والحلقات
         val episodes = mutableListOf<Episode>()
         val seasonContainers = doc.select(".SeasonsEpisodes")
 
@@ -85,7 +83,6 @@ class LarozaTvProvider : MainAPI() {
                 }
             }
         } else {
-            // حل بديل للموبايل
             doc.select("select.episodeoption").forEach { select ->
                 val seasonNum = Regex("\\d+").find(select.id())?.value?.toIntOrNull() ?: 1
                 select.select("option").forEach { opt ->
@@ -134,14 +131,10 @@ class LarozaTvProvider : MainAPI() {
     ): Boolean {
         val doc = app.get(data, headers = defaultHeaders).document
         val serverUrls = mutableListOf<String>()
-
-        // 1. جلب السيرفرات من قائمة WatchList (سيرفر 1، سيرفر 2، ...)
         doc.select(".WatchList li[data-embed-url]").forEach { li ->
             val embedUrl = li.attr("data-embed-url").trim().replace("&amp;", "&")
             fixUrlNull(embedUrl)?.let { serverUrls.add(it) }
         }
-
-        // 2. فحص أزرار play.php إن وجدت
         val playLink = doc.selectFirst("a.xtgo[href], a[href*=play.php]")?.attr("href")
         if (!playLink.isNullOrBlank()) {
             fixUrlNull(playLink)?.let { fullPlayUrl ->
@@ -155,13 +148,9 @@ class LarozaTvProvider : MainAPI() {
                 }
             }
         }
-
-        // 3. جلب الـ iframes المباشرة في الصفحة
         doc.select("#video-wrapper iframe[src], #Playerholder iframe[src], iframe[src]").forEach { frame ->
             fixUrlNull(frame.attr("src"))?.let { serverUrls.add(it) }
         }
-
-        // 4. جلب رابط الـ embed_url من كود الجافاسكربت إن وجد
         Regex("""embed_url\s*:\s*["']([^"']+)["']""").find(doc.html())?.let {
             val u = it.groupValues[1].replace("\\/", "/")
             fixUrlNull(u)?.let { validUrl -> serverUrls.add(validUrl) }
@@ -171,12 +160,10 @@ class LarozaTvProvider : MainAPI() {
         val cleanServers = serverUrls.distinct().filter { it.startsWith("http") }
 
         cleanServers.forEach { serverUrl ->
-            // جرب مستخرجات Cloudstream الجاهزة أولاً (مثل Mixdrop, Vidguard, Voe, VK, إلخ)
             val extracted = loadExtractor(serverUrl, data, subtitleCallback, callback)
             if (extracted) {
                 found = true
             } else {
-                // إذا لم يكن سيرفر مدعوم افتراضياً (مثل okhd, film77, anafast) نستخرج البث المباشر منه
                 if (extractDirect(serverUrl, data, callback)) {
                     found = true
                 }
@@ -203,8 +190,6 @@ class LarozaTvProvider : MainAPI() {
                     )
                 ).text
             }.getOrNull() ?: return false
-
-        // البحث عن أي iframe داخلي (Nested Embeds)
         val nestedIframes = Regex("""<iframe[^>]+src=["']([^"']+)["']""").findAll(html)
             .map { it.groupValues[1] }
             .filter { it.startsWith("http") && !it.contains("google") }
@@ -213,8 +198,6 @@ class LarozaTvProvider : MainAPI() {
         for (innerUrl in nestedIframes) {
             if (loadExtractor(innerUrl, pageUrl, {}, callback)) return true
         }
-
-        // البحث عن ملفات m3u8 و mp4 داخل صفحة السيرفر
         val links = STREAM_REGEX.findAll(html)
             .map { it.groupValues[1].replace("\\/", "/") }
             .filter { it.startsWith("http") }
