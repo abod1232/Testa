@@ -129,19 +129,14 @@ class LarozaTvProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // الـ Referer الثابت المطلوب
         val larozaReferer = "$mainUrl/"
 
         val doc = app.get(data, headers = defaultHeaders).document
         val serverUrls = mutableListOf<String>()
-
-        // 1. جلب السيرفرات من قائمة WatchList
         doc.select(".WatchList li[data-embed-url]").forEach { li ->
             val embedUrl = li.attr("data-embed-url").trim().replace("&amp;", "&")
             fixUrlNull(embedUrl)?.let { serverUrls.add(it) }
         }
-
-        // 2. فحص صفحة play.php إن وُجدت
         val playLink = doc.selectFirst("a.xtgo[href], a[href*=play.php]")?.attr("href")
         if (!playLink.isNullOrBlank()) {
             fixUrlNull(playLink)?.let { fullPlayUrl ->
@@ -155,13 +150,9 @@ class LarozaTvProvider : MainAPI() {
                 }
             }
         }
-
-        // 3. جلب الـ iframes المباشرة في الصفحة
         doc.select("#video-wrapper iframe[src], #Playerholder iframe[src], iframe[src]").forEach { frame ->
             fixUrlNull(frame.attr("src"))?.let { serverUrls.add(it) }
         }
-
-        // 4. جلب embed_url من كود السكربت إن وجد
         Regex("""embed_url\s*:\s*["']([^"']+)["']""").find(doc.html())?.let {
             val u = it.groupValues[1].replace("\\/", "/")
             fixUrlNull(u)?.let { validUrl -> serverUrls.add(validUrl) }
@@ -171,12 +162,10 @@ class LarozaTvProvider : MainAPI() {
         val cleanServers = serverUrls.distinct().filter { it.startsWith("http") }
 
         cleanServers.forEach { serverUrl ->
-            // تمرير larozaReferer كـ Referer رسمي للـ Extractor
             val extracted = loadExtractor(serverUrl, larozaReferer, subtitleCallback, callback)
             if (extracted) {
                 found = true
             } else {
-                // محاولة استخراج m3u8 / mp4 مباشرة باستخدام نفس الـ Referer
                 if (extractDirect(serverUrl, larozaReferer, callback)) {
                     found = true
                 }
@@ -192,7 +181,6 @@ class LarozaTvProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit,
         preloaded: String? = null
     ): Boolean {
-        // إرسال هيدرز صريحة تحتوي على Referer الخاص بـ Laroza
         val requestHeaders = mapOf(
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "Referer" to referer,
@@ -203,8 +191,6 @@ class LarozaTvProvider : MainAPI() {
             ?: runCatching {
                 app.get(pageUrl, headers = requestHeaders).text
             }.getOrNull() ?: return false
-
-        // فحص أي iframe داخلي وتمرير الـ Referer له أيضاً
         val nestedIframes = Regex("""<iframe[^>]+src=["']([^"']+)["']""").findAll(html)
             .map { it.groupValues[1] }
             .filter { it.startsWith("http") && !it.contains("google") }
@@ -213,8 +199,6 @@ class LarozaTvProvider : MainAPI() {
         for (innerUrl in nestedIframes) {
             if (loadExtractor(innerUrl, referer, {}, callback)) return true
         }
-
-        // البحث عن روابط الفيديو المباشرة
         val links = STREAM_REGEX.findAll(html)
             .map { it.groupValues[1].replace("\\/", "/") }
             .filter { it.startsWith("http") }
@@ -231,7 +215,6 @@ class LarozaTvProvider : MainAPI() {
                     url = link,
                     type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 ) {
-                    // ضبط المشغل على استخدام Referer الخاص بـ laroza
                     this.referer = referer
                     this.quality = getQualityFromName(link)
                     this.headers = mapOf(
