@@ -39,9 +39,38 @@ class LarozaTvProvider : MainAPI() {
         return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
+    override suspend fun quickSearch(query: String): List<SearchResponse>? =
+        search(query, 1)?.items
+
+    override suspend fun search(query: String, page: Int): SearchResponseList? = coroutineScope {
+        val searchUrl = if (page <= 1) {
+            "$mainUrl/search.php?keywords=${query.enc()}"
+        } else {
+            "$mainUrl/search.php?keywords=${query.enc()}&page=$page"
+        }
+
+        val doc = try {
+            app.get(searchUrl, headers = defaultHeaders).document
+        } catch (e: Exception) {
+            return@coroutineScope null
+        }
+
+        // استخدام محدد واحد فقط لمنع قراءة العنصر وأبنائه معاً
+        val items = doc.select("ul.pm-ul-browse-videos > li")
+            .mapNotNull { it.toSearchResult() }
+            .distinctBy { it.url }
+
+        // التحقق من وجود صفحة تالية (إذا وجد زر الصفحة التالية أو رابط الصفحة التالية في ترقيم الصفحات)
+        val hasNext = doc.select("ul.pagination li a").any {
+            it.attr("href").contains("page=${page + 1}")
+        } || (items.size >= 12) // احتياطياً في حال كانت القائمة مكتملة
+
+        newSearchResponseList(items, hasNext = hasNext)
+    }
+
+    // لضمان التوافق مع دوال البحث القديمة في Cloudstream
     override suspend fun search(query: String): List<SearchResponse> {
-        val doc = app.get("$mainUrl/search.php?keywords=${query.enc()}", headers = defaultHeaders).document
-        return doc.select("ul.pm-ul-browse-videos li, div.thumbnail").mapNotNull { it.toSearchResult() }
+        return search(query, 1)?.items ?: emptyList()
     }
 
     override suspend fun load(url: String): LoadResponse? {
