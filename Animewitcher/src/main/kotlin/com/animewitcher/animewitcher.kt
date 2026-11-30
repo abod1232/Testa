@@ -691,7 +691,7 @@ class AnimeWitcherProvider : MainAPI() {
 
         try {
             when (name.uppercase(Locale.getDefault())) {
-                "MF", "MF2", "ST", "MG", "SF" -> {
+                "MF", "MF2", "ST", "MG", "SF", "FR", "FIRESTREAM" -> {
                     return@withContext link
                 }
                 "KF" -> {
@@ -756,6 +756,100 @@ class AnimeWitcherProvider : MainAPI() {
         }
     }
 
+    private suspend fun extractFireStream(
+        url: String,
+        qualityHint: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+        val slug = Regex("""/(?:e|d|v)/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
+            ?: url.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
+        if (slug.isBlank()) return
+
+        val initialUri = runCatching { java.net.URI(url) }.getOrNull()
+        val initialOrigin = if (initialUri?.scheme != null && initialUri.authority != null) {
+            "${initialUri.scheme}://${initialUri.authority}"
+        } else "https://firestream.to"
+
+        val embedUrl = "$initialOrigin/e/$slug"
+        val res = runCatching {
+            app.get(embedUrl, referer = "$initialOrigin/", headers = mapOf("User-Agent" to userAgent))
+        }.getOrNull() ?: return
+
+        val finalUrl = res.url.ifBlank { embedUrl }
+        val finalUri = runCatching { java.net.URI(finalUrl) }.getOrNull()
+        val finalOrigin = if (finalUri?.scheme != null && finalUri.authority != null) {
+            "${finalUri.scheme}://${finalUri.authority}"
+        } else "https://firestream.site"
+
+        val doc = res.document
+        doc.selectFirst("script#video-data")?.data()?.let { raw ->
+            runCatching {
+                val subs = JSONObject(raw).optJSONObject("video")?.optJSONArray("subtitles")
+                if (subs != null) {
+                    for (i in 0 until subs.length()) {
+                        val s = subs.optJSONObject(i) ?: continue
+                        val subUrl = s.optString("url").takeIf { it.startsWith("http") } ?: continue
+                        val lang = s.optString("label").ifBlank { "Arabic" }
+                        subtitleCallback(newSubtitleFile(lang, subUrl))
+                    }
+                }
+            }
+        }
+
+        val tokenBlob = doc.selectFirst("script#token-blob")?.data()?.trim().takeIf { !it.isNullOrBlank() } ?: return
+        val postBody = JSONObject().put("blob", tokenBlob).toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+
+        val resolveRes = runCatching {
+            app.post(
+                url = "$finalOrigin/api/videos/$slug/resolve",
+                headers = mapOf(
+                    "User-Agent" to userAgent,
+                    "Accept" to "application/json",
+                    "Content-Type" to "application/json",
+                    "Referer" to finalUrl,
+                    "Origin" to finalOrigin
+                ),
+                requestBody = postBody
+            ).text
+        }.getOrNull() ?: return
+
+        val resolveJson = runCatching { JSONObject(resolveRes) }.getOrNull() ?: return
+        val primary = resolveJson.optString("signedVideoUrl").takeIf { it.startsWith("http") }
+        val sd = resolveJson.optString("signedVideoSdUrl").takeIf { it.startsWith("http") }
+        val headers = mapOf("User-Agent" to userAgent, "Referer" to "$finalOrigin/")
+
+        val primaryQuality = qualityHint?.let { getQualityFromName(it) }?.takeIf { it > 0 } ?: Qualities.P1080.value
+
+        listOf(primary to primaryQuality, sd to Qualities.P480.value).forEach { (mUrl, defQ) ->
+            if (mUrl != null) {
+                if (mUrl.contains(".m3u8")) {
+                    M3u8Helper.generateM3u8(
+                        source = name,
+                        streamUrl = mUrl,
+                        referer = "$finalOrigin/",
+                        headers = headers,
+                        name = "FireStream"
+                    ).forEach(callback)
+                } else {
+                    callback(
+                        newExtractorLink(
+                            source = name,
+                            name = "FireStream [MP4]",
+                            url = mUrl,
+                            type = ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = "$finalOrigin/"
+                            this.quality = defQ
+                            this.headers = headers
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -801,8 +895,16 @@ class AnimeWitcherProvider : MainAPI() {
                             val finalUrl = resolveServerModel(server)
                             if (!finalUrl.isNullOrBlank() && !finalUrl.trim().startsWith("<")) {
                                 val serverName = server.name ?: "Server"
+                                val upperName = serverName.uppercase(Locale.getDefault())
 
                                 when {
+                                    upperName == "FR" || upperName == "FIRESTREAM" -> {
+                                        try {
+                                            extractFireStream(finalUrl, server.quality, subtitleCallback, callback)
+                                        } catch (e: Exception) {
+                                            logd("Error extracting FireStream ($serverName): ${e.message}")
+                                        }
+                                    }
                                     serverName.equals("PD", ignoreCase = true) -> {
                                         try {
                                             loadExtractor(finalUrl, mainUrl, subtitleCallback, callback)
@@ -810,7 +912,7 @@ class AnimeWitcherProvider : MainAPI() {
                                             logd("Error invoking loadExtractor for PD: ${e.message}")
                                         }
                                     }
-                                    serverName.uppercase(Locale.getDefault()) == "KF" -> {
+                                    upperName == "KF" -> {
                                         callback(
                                             newExtractorLink(
                                                 source = name,
