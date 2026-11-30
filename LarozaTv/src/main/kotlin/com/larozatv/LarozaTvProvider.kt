@@ -150,11 +150,15 @@ class LarozaTvProvider : MainAPI() {
                     rawCandidates.add(Pair(normalized, name))
                 }
             }
+
+            // 1. استخراج السيرفرات من قائمة WatchList
             doc.select(".WatchList li[data-embed-url]").forEach { li ->
                 val serverName = li.selectFirst("strong, a, span")?.text()?.trim()
                     ?: "سيرفر ${li.attr("data-embed-id")}"
                 addCandidate(li.attr("data-embed-url"), serverName)
             }
+
+            // 2. فحص صفحة play.php إن وُجدت
             val playLink = doc.selectFirst("a.xtgo[href], a[href*=play.php]")?.attr("href")
             if (!playLink.isNullOrBlank()) {
                 fixUrlNull(playLink)?.let { fullPlayUrl ->
@@ -171,10 +175,14 @@ class LarozaTvProvider : MainAPI() {
                     } catch (e: Exception) {}
                 }
             }
+
+            // 3. استخراج iframes من الصفحة الأساسية
             doc.select("#video-wrapper iframe[src], #Playerholder iframe[src], iframe[src]").forEach { frame ->
                 val src = frame.attr("data-src").ifBlank { frame.attr("src") }
                 addCandidate(src, "Iframe Main")
             }
+
+            // 4. استخراج embed_url من كود الجافاسكربت
             Regex("""embed_url\s*:\s*["']([^"']+)["']""").find(doc.html())?.let {
                 val u = it.groupValues[1].replace("\\/", "/")
                 addCandidate(u, "Embed JS")
@@ -191,20 +199,27 @@ class LarozaTvProvider : MainAPI() {
                     linkEmitted = true
                     callback(l)
                 }
+
+                // المرحلة 1: UniversalExtractor مع serverName الصحيح
                 try {
                     UniversalExtractor.extract(
-    url = targetUrl,
-    referer = larozaReferer,
-    subtitleCallback = subtitleCallback,
-    callback = interceptedCallback,
-    name = serverName // <--- هنا سبب الخطأ
-)
+                        url = targetUrl,
+                        referer = larozaReferer,
+                        subtitleCallback = subtitleCallback,
+                        callback = interceptedCallback,
+                        serverName = serverName
+                    )
                 } catch (e: Exception) {}
+
+                // المرحلة 2: تتبع الـ Redirect إذا لم تُجلب أي روابط
                 if (!linkEmitted) {
                     val finalUrl = try {
                         app.get(
                             targetUrl,
-                            headers = mapOf("Referer" to larozaReferer, "User-Agent" to defaultHeaders["User-Agent"]!!),
+                            headers = mapOf(
+                                "Referer" to larozaReferer,
+                                "User-Agent" to defaultHeaders["User-Agent"]!!
+                            ),
                             timeout = 8,
                             allowRedirects = true
                         ).url
@@ -213,21 +228,25 @@ class LarozaTvProvider : MainAPI() {
                     if (finalUrl != targetUrl) {
                         try {
                             UniversalExtractor.extract(
-    finalUrl,
-    larozaReferer,
-    subtitleCallback,
-    interceptedCallback,
-    serverName
-)
+                                url = finalUrl,
+                                referer = larozaReferer,
+                                subtitleCallback = subtitleCallback,
+                                callback = interceptedCallback,
+                                serverName = serverName
+                            )
                         } catch (e: Exception) {}
                         targetUrl = finalUrl
                     }
                 }
+
+                // المرحلة 3: loadExtractor كـ Fallback
                 if (!linkEmitted) {
                     try {
                         loadExtractor(targetUrl, larozaReferer, subtitleCallback, interceptedCallback)
                     } catch (e: Exception) {}
                 }
+
+                // المرحلة 4: البحث المباشر عن ملفات الفيديو
                 if (!linkEmitted) {
                     try {
                         extractDirect(targetUrl, larozaReferer, interceptedCallback)
@@ -236,6 +255,8 @@ class LarozaTvProvider : MainAPI() {
 
                 return linkEmitted
             }
+
+            // تشغيل المعالجة بالتوازي لجميع السيرفرات
             coroutineScope {
                 candidates.map { pair ->
                     async(Dispatchers.IO) {
