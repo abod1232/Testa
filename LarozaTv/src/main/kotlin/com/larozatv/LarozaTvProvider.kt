@@ -58,7 +58,7 @@ class LarozaTvProvider : MainAPI() {
         val plot = doc.selectFirst("[itemprop=description]")?.text()?.clean()
             ?: doc.selectFirst("meta[property=og:description], meta[name=description]")?.attr("content")?.clean()
 
-        val tags = doc.select(".video-tags-wrap a,").map { it.text().trim() }
+        val tags = doc.select(".video-tags-wrap a").map { it.text().trim() }
             .filter { it.isNotEmpty() }
             .distinct()
 
