@@ -1,6 +1,5 @@
 package com.faselhd
 
-package com.faselhd
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
