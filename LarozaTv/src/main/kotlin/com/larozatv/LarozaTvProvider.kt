@@ -84,6 +84,7 @@ class LarozaTvProvider : MainAPI() {
                             this.name = epLink.attr("title").clean() ?: "الحلقة $epNum"
                             this.season = seasonNum
                             this.episode = epNum
+                            this.posterUrl = poster // تعيين بوستر المسلسل للحلقة
                         }
                     )
                 }
@@ -101,6 +102,7 @@ class LarozaTvProvider : MainAPI() {
                                 this.name = opt.text().clean()
                                 this.season = seasonNum
                                 this.episode = epNum
+                                this.posterUrl = poster // تعيين بوستر المسلسل للحلقة
                             }
                         )
                     }
