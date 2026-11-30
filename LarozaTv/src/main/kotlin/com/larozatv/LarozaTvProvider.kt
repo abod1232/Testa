@@ -61,6 +61,8 @@ class LarozaTvProvider : MainAPI() {
             ?.value?.toIntOrNull()
 
         val recommendations = doc.select("#pm-related div.thumbnail").mapNotNull { it.toSearchResult() }
+
+        // استخراج جميع المواسم والحلقات
         val episodes = mutableListOf<Episode>()
         val seasonContainers = doc.select(".SeasonsEpisodes")
 
@@ -83,6 +85,7 @@ class LarozaTvProvider : MainAPI() {
                 }
             }
         } else {
+            // حل بديل للموبايل
             doc.select("select.episodeoption").forEach { select ->
                 val seasonNum = Regex("\\d+").find(select.id())?.value?.toIntOrNull() ?: 1
                 select.select("option").forEach { opt ->
@@ -130,47 +133,114 @@ class LarozaTvProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val doc = app.get(data, headers = defaultHeaders).document
-        var found = false
-        val playerUrls = mutableListOf<String>()
-        doc.select("a.xtgo[href], #player a[href*=play.php]").forEach {
-            fixUrlNull(it.attr("href"))?.let { u -> playerUrls.add(u) }
+        val serverUrls = mutableListOf<String>()
+
+        // 1. جلب السيرفرات من قائمة WatchList (سيرفر 1، سيرفر 2، ...)
+        doc.select(".WatchList li[data-embed-url]").forEach { li ->
+            val embedUrl = li.attr("data-embed-url").trim().replace("&amp;", "&")
+            fixUrlNull(embedUrl)?.let { serverUrls.add(it) }
         }
 
+        // 2. فحص أزرار play.php إن وجدت
+        val playLink = doc.selectFirst("a.xtgo[href], a[href*=play.php]")?.attr("href")
+        if (!playLink.isNullOrBlank()) {
+            fixUrlNull(playLink)?.let { fullPlayUrl ->
+                val playDoc = app.get(fullPlayUrl, referer = data, headers = defaultHeaders).document
+                playDoc.select(".WatchList li[data-embed-url]").forEach { li ->
+                    val embedUrl = li.attr("data-embed-url").trim().replace("&amp;", "&")
+                    fixUrlNull(embedUrl)?.let { serverUrls.add(it) }
+                }
+                playDoc.select("iframe[src]").forEach { frame ->
+                    fixUrlNull(frame.attr("src"))?.let { serverUrls.add(it) }
+                }
+            }
+        }
+
+        // 3. جلب الـ iframes المباشرة في الصفحة
+        doc.select("#video-wrapper iframe[src], #Playerholder iframe[src], iframe[src]").forEach { frame ->
+            fixUrlNull(frame.attr("src"))?.let { serverUrls.add(it) }
+        }
+
+        // 4. جلب رابط الـ embed_url من كود الجافاسكربت إن وجد
         Regex("""embed_url\s*:\s*["']([^"']+)["']""").find(doc.html())?.let {
-            fixUrlNull(it.groupValues[1].replace("\\/", "/"))?.let { u -> playerUrls.add(u) }
+            val u = it.groupValues[1].replace("\\/", "/")
+            fixUrlNull(u)?.let { validUrl -> serverUrls.add(validUrl) }
         }
 
-        doc.select("iframe[src], iframe[data-src]").forEach { frame ->
-            val src = frame.attr("data-src").ifBlank { frame.attr("src") }
-            fixUrlNull(src)?.let { playerUrls.add(it) }
-        }
+        var found = false
+        val cleanServers = serverUrls.distinct().filter { it.startsWith("http") }
 
-        playerUrls.distinct().forEach { targetUrl ->
-            if (loadExtractor(targetUrl, data, subtitleCallback, callback)) {
+        cleanServers.forEach { serverUrl ->
+            // جرب مستخرجات Cloudstream الجاهزة أولاً (مثل Mixdrop, Vidguard, Voe, VK, إلخ)
+            val extracted = loadExtractor(serverUrl, data, subtitleCallback, callback)
+            if (extracted) {
                 found = true
             } else {
-                val subPage = runCatching { app.get(targetUrl, referer = data, headers = defaultHeaders) }.getOrNull()
-                val subDoc = subPage?.document
-                val subHtml = subPage?.text ?: ""
-
-                subDoc?.select("iframe[src], iframe[data-src]")?.forEach { subFrame ->
-                    val frameUrl = fixUrlNull(subFrame.attr("data-src").ifBlank { subFrame.attr("src") })
-                    if (frameUrl != null && loadExtractor(frameUrl, targetUrl, subtitleCallback, callback)) {
-                        found = true
-                    }
-                }
-
-                if (extractDirect(targetUrl, data, callback, subHtml)) {
+                // إذا لم يكن سيرفر مدعوم افتراضياً (مثل okhd, film77, anafast) نستخرج البث المباشر منه
+                if (extractDirect(serverUrl, data, callback)) {
                     found = true
                 }
             }
         }
 
-        if (!found) {
-            found = extractDirect(data, "$mainUrl/", callback, doc.html())
+        return found
+    }
+
+    private suspend fun extractDirect(
+        pageUrl: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit,
+        preloaded: String? = null
+    ): Boolean {
+        val html = preloaded
+            ?: runCatching {
+                app.get(
+                    pageUrl,
+                    referer = referer,
+                    headers = mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                        "Referer" to referer
+                    )
+                ).text
+            }.getOrNull() ?: return false
+
+        // البحث عن أي iframe داخلي (Nested Embeds)
+        val nestedIframes = Regex("""<iframe[^>]+src=["']([^"']+)["']""").findAll(html)
+            .map { it.groupValues[1] }
+            .filter { it.startsWith("http") && !it.contains("google") }
+            .toList()
+
+        for (innerUrl in nestedIframes) {
+            if (loadExtractor(innerUrl, pageUrl, {}, callback)) return true
         }
 
-        return found
+        // البحث عن ملفات m3u8 و mp4 داخل صفحة السيرفر
+        val links = STREAM_REGEX.findAll(html)
+            .map { it.groupValues[1].replace("\\/", "/") }
+            .filter { it.startsWith("http") }
+            .distinct()
+            .toList()
+
+        links.forEach { link ->
+            val isM3u8 = link.contains(".m3u8")
+            val host = getDomain(pageUrl)
+            callback(
+                newExtractorLink(
+                    source = host,
+                    name = "$host " + if (isM3u8) "HLS" else "MP4",
+                    url = link,
+                    type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = originOf(pageUrl) + "/"
+                    this.quality = getQualityFromName(link)
+                    this.headers = mapOf(
+                        "Origin" to originOf(pageUrl),
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    )
+                }
+            )
+        }
+        return links.isNotEmpty()
     }
 
     private fun Element.toSearchResult(): SearchResponse? {
@@ -200,38 +270,8 @@ class LarozaTvProvider : MainAPI() {
         }
     }
 
-    private suspend fun extractDirect(
-        pageUrl: String,
-        referer: String,
-        callback: (ExtractorLink) -> Unit,
-        preloaded: String? = null
-    ): Boolean {
-        val html = preloaded
-            ?: runCatching { app.get(pageUrl, referer = referer, headers = defaultHeaders).text }.getOrNull()
-            ?: return false
-
-        val links = STREAM_REGEX.findAll(html)
-            .map { it.groupValues[1].replace("\\/", "/") }
-            .filter { it.startsWith("http") }
-            .distinct()
-            .toList()
-
-        links.forEach { link ->
-            val isM3u8 = link.contains(".m3u8")
-            callback(
-                newExtractorLink(
-                    source = name,
-                    name = if (isM3u8) "$name HLS" else "$name Video",
-                    url = link,
-                    type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                ) {
-                    this.referer = originOf(pageUrl) + "/"
-                    this.quality = getQualityFromName(link)
-                    this.headers = mapOf("Origin" to originOf(pageUrl))
-                }
-            )
-        }
-        return links.isNotEmpty()
+    private fun getDomain(url: String): String {
+        return Regex("""https?://(?:www\.)?([^/]+)""").find(url)?.groupValues?.get(1) ?: name
     }
 
     private fun String?.clean(): String? = this?.trim()?.takeIf { it.isNotBlank() }
@@ -240,6 +280,6 @@ class LarozaTvProvider : MainAPI() {
 
     companion object {
         private val STREAM_REGEX =
-            Regex("[\"'](https?:\\\\?/\\\\?/[^\"'\\s]+?\\.(?:m3u8|mp4|mkv|mpd)[^\"'\\s]*)[\"']")
+            Regex("""["'](https?:\\?/\\?/[^"'\\s]+?\.(?:m3u8|mp4|mkv|mpd)[^"'\\s]*)["']""")
     }
 }
