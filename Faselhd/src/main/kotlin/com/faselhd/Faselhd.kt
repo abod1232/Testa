@@ -1,20 +1,14 @@
 package com.faselhd
 
-import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+package com.faselhd
+
+// ===== Android Core =====
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.*
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -27,31 +21,56 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+
+// ===== Graphics =====
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+
+// ===== WebView =====
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.ConsoleMessage
-import android.webkit.SslErrorHandler
+
+// ===== Widgets =====
 import android.widget.FrameLayout
-import android.widget.TextView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
+
+// ===== AndroidX =====
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.PathParser
 
-import androidx.appcompat.app.AppCompatActivity
+// ===== Material =====
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 
+// ===== CloudStream =====
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 
+// ===== Kotlin Coroutines =====
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -62,31 +81,25 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+// ===== OkHttp =====
 import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.Request as OkRequest
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
 
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.graphics.PathParser
-import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.bottomsheet.BottomSheetDialogFragment
- 
- 
+// ===== Jsoup =====
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
+// ===== Java =====
 import java.net.URLEncoder
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.InputStream
 
+// ===== Kotlin =====
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
-class Settings : BottomSheetDialogFragment() {
+import kotlin.coroutines.suspendCoroutineclass Settings : BottomSheetDialogFragment() {
 
     private fun dp(dp: Int): Int = (dp * resources.displayMetrics.density + 0.5f).toInt()
     private class PathDrawable(
