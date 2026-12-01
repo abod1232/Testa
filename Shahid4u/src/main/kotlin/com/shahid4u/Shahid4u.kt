@@ -458,8 +458,6 @@ class Shahid4u : MainAPI() {
                     rawCandidates.add(Pair(normalized, name))
                 }
             }
-
-            // 1. جلب صفحة المشاهدة + استخراج توكنات السيرفرات
             val watchResp = app.get(watchUrl, headers = watchHeaders, interceptor = cfInterceptor)
             val cookies = watchResp.cookies.toMutableMap()
             val refererUrl = encodeUri(watchResp.url.ifBlank { watchUrl })
@@ -489,8 +487,6 @@ class Shahid4u : MainAPI() {
                 }
                 .map { it.text().trim().ifBlank { "Server" } to it.attr("data-token").trim() }
                 .distinctBy { it.second }
-
-            // 2. جلب /m/... واستخراج رابط الـ iframe منه
             if (csrfToken.isNotEmpty() && watchKey.isNotEmpty() && servers.isNotEmpty()) {
                 val uri = runCatching { URI(refererUrl) }.getOrNull()
                 val origin = if (uri != null) "${uri.scheme}://${uri.authority}" else mainUrl.trimEnd('/')
@@ -542,8 +538,6 @@ class Shahid4u : MainAPI() {
                             if (!json.optBoolean("ok", false)) return@withPermit
 
                             val mUrl = makeAbsoluteUrl(json.optString("url")) ?: return@withPermit
-
-                            // فتح /m/... لجلب <iframe src> أو Location
                             val mRes = runCatching {
                                 app.get(
                                     mUrl,
@@ -566,8 +560,6 @@ class Shahid4u : MainAPI() {
                     }
                 }.awaitAll()
             }
-
-            // 3. نفس منطق الإضافة الأخرى لاستدعاء UniversalExtractor بالتوازي
             val candidates = rawCandidates.toList()
             val semaphore = Semaphore(8)
 
