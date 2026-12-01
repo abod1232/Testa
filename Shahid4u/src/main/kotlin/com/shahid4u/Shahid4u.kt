@@ -35,6 +35,7 @@ class Shahid4u : MainAPI() {
     private val cloudflareKiller by lazy { CloudflareKiller() }
     private val cfInterceptor: Interceptor get() = cloudflareKiller
 
+    
     companion object {
         private const val TRANSPARENT_PNG_DATA_URI =
             "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
