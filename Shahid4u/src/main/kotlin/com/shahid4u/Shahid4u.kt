@@ -14,6 +14,14 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 class Shahid4u : MainAPI() {
     override var mainUrl = "https://shahheed4u.co/"
@@ -405,56 +413,194 @@ class Shahid4u : MainAPI() {
             }
         }
     }
+    private fun isHiddenOrTrapElement(el: Element): Boolean {
+        if (el.hasAttr("data-honeytoken") || el.hasAttr("hidden")) return true
+        if (el.attr("aria-hidden").equals("true", ignoreCase = true)) return true
+        if (el.attr("tabindex").trim() == "-1") return true
+        val style = el.attr("style").lowercase().replace(" ", "")
+        return style.contains("display:none") ||
+            style.contains("visibility:hidden") ||
+            style.contains("opacity:0") ||
+            el.hasClass("hidden") ||
+            el.hasClass("d-none")
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        val watchUrl = data
+    ): Boolean = coroutineScope {
+        val rawWatchUrl = data
             .replace("/film/", "/watch/")
             .replace("/episode/", "/watch/")
             .replace("/download/", "/watch/")
             .replace("/season/", "/watch/")
+        val watchUrl = encodeUri(makeAbsoluteUrl(rawWatchUrl) ?: rawWatchUrl)
 
-        val embedUrls = linkedSetOf<String>()
-        val browserHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36",
+        val userAgent =
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+
+        val baseWatchHeaders = mapOf(
+            "User-Agent" to userAgent,
             "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            "Accept-Language" to "en-US,en;q=0.9",
-            "Upgrade-Insecure-Requests" to "1"
+            "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Upgrade-Insecure-Requests" to "1",
+            "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+            "sec-ch-ua-mobile" to "?1",
+            "sec-ch-ua-platform" to "\"Android\""
         )
+
+        val sessionCookies = mutableMapOf<String, String>()
+        val embedUrls = linkedSetOf<String>()
+        var finalWatchUrl = watchUrl
+
+        // ── 1. جلب صفحة المشاهدة + استخراج التوكنات + POST /watch/resolve ──
         try {
             val watchResponse = app.get(
                 watchUrl,
-                headers = browserHeaders,
+                headers = baseWatchHeaders,
                 interceptor = cfInterceptor
             )
+            sessionCookies.putAll(watchResponse.cookies)
+            finalWatchUrl = encodeUri(watchResponse.url.ifBlank { watchUrl })
+
             val htmlContent = watchResponse.text
-            embedUrls.addAll(parseEmbedUrls(htmlContent))
-            watchResponse.document.select("iframe[src]").forEach { iframe ->
-                val src = iframe.absUrl("src").ifBlank { iframe.attr("src") }
-                if (src.isNotBlank()) embedUrls.add(src)
+            val watchDoc = watchResponse.document
+
+            val csrfToken = Regex("""csrfToken\s*=\s*["']([^"']+)["']""")
+                .find(htmlContent)?.groupValues?.get(1)?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: watchDoc.selectFirst("meta[name=csrf-token]")?.attr("content")?.trim().orEmpty()
+
+            val watchKey = Regex("""watchResolveKey\s*=\s*["']([^"']+)["']""")
+                .find(htmlContent)?.groupValues?.get(1)?.trim().orEmpty()
+
+            val customResolve = Regex("""resolveUrl\s*=\s*["']([^"']+)["']""")
+                .find(htmlContent)?.groupValues?.get(1)?.replace("\\/", "/")?.trim()
+                ?: "/watch/resolve"
+
+            val resolveEndpoint = makeAbsoluteUrl(customResolve) ?: "${mainUrl.trimEnd('/')}/watch/resolve"
+
+            val trapTokens = watchDoc.select("[data-honeytoken][data-token]")
+                .mapNotNull { it.attr("data-token").trim().takeIf { tok -> tok.isNotEmpty() } }
+                .toHashSet()
+
+            val serverTokens = watchDoc.select("#servers .items_container button.btn-server[data-token]")
+                .ifEmpty { watchDoc.select("#servers button.btn-server[data-token]") }
+                .filter { btn ->
+                    val tok = btn.attr("data-token").trim()
+                    tok.isNotEmpty() && !trapTokens.contains(tok) && !isHiddenOrTrapElement(btn)
+                }
+                .map { it.attr("data-token").trim() }
+                .distinct()
+
+            if (csrfToken.isNotEmpty() && watchKey.isNotEmpty() && serverTokens.isNotEmpty()) {
+                val uri = runCatching { URI(finalWatchUrl) }.getOrNull()
+                val origin = if (uri != null) "${uri.scheme}://${uri.authority}" else mainUrl.trimEnd('/')
+
+                val postHeaders = mapOf(
+                    "User-Agent" to userAgent,
+                    "Accept" to "application/json",
+                    "Content-Type" to "application/json",
+                    "X-CSRF-TOKEN" to csrfToken,
+                    "X-Requested-With" to "XMLHttpRequest",
+                    "X-FP-Event-ID" to "",
+                    "Origin" to origin,
+                    "Referer" to finalWatchUrl,
+                    "Sec-Fetch-Site" to "same-origin",
+                    "Sec-Fetch-Mode" to "cors",
+                    "Sec-Fetch-Dest" to "empty",
+                    "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+                    "sec-ch-ua-mobile" to "?1",
+                    "sec-ch-ua-platform" to "\"Android\""
+                )
+
+                val postSem = Semaphore(3)
+                val resolvedMUrls = serverTokens.mapIndexed { idx, serverToken ->
+                    async {
+                        postSem.withPermit {
+                            val elapsedMs = 2200 + (idx * 550)
+                            val bodyJson = JSONObject().apply {
+                                put("key", watchKey)
+                                put("token", serverToken)
+                                put("human_signal", JSONObject().apply {
+                                    put("version", 1)
+                                    put("elapsed_ms", elapsedMs)
+                                    put("visible_ms", elapsedMs)
+                                    put("pointer", 3 + idx)
+                                    put("click", 1 + idx)
+                                    put("touch", 0)
+                                    put("scroll", 1)
+                                    put("key", 0)
+                                })
+                            }.toString()
+
+                            for (attempt in 0..1) {
+                                val postRes = runCatching {
+                                    app.post(
+                                        resolveEndpoint,
+                                        headers = postHeaders,
+                                        cookies = sessionCookies,
+                                        requestBody = bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()),
+                                        interceptor = cfInterceptor
+                                    )
+                                }.getOrNull() ?: return@withPermit null
+
+                                if (postRes.code == 429 && attempt == 0) {
+                                    delay(800L)
+                                    continue
+                                }
+                                if (postRes.code !in 200..299) return@withPermit null
+
+                                synchronized(sessionCookies) {
+                                    sessionCookies.putAll(postRes.cookies)
+                                }
+
+                                val json = runCatching { JSONObject(postRes.text) }.getOrNull()
+                                    ?: return@withPermit null
+                                if (!json.optBoolean("ok", false)) return@withPermit null
+
+                                val rawMUrl = json.optString("url").trim()
+                                return@withPermit makeAbsoluteUrl(rawMUrl)
+                            }
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+
+                embedUrls.addAll(resolvedMUrls)
+            } else {
+                // احتياط في حال تغيرت صفحة ما وعادت للطريقة القديمة
+                embedUrls.addAll(parseEmbedUrls(htmlContent))
+                watchDoc.select("iframe[src]").forEach { iframe ->
+                    val src = iframe.absUrl("src").ifBlank { iframe.attr("src") }
+                    if (src.isNotBlank()) embedUrls.add(src)
+                }
             }
         } catch (e: Exception) {
-            Log.e(logTag, "loadLinks -> failed to fetch watch page $watchUrl: ${e.message}")
+            Log.e(logTag, "loadLinks -> failed on watch page $watchUrl: ${e.message}")
         }
+
+        // ── 2. جلب روابط التحميل الإضافية من /download/ (اختياري) ──
         try {
             val downloadUrl = watchUrl.replace("/watch/", "/download/")
             if (downloadUrl != watchUrl) {
                 val dlResponse = app.get(
                     downloadUrl,
-                    headers = browserHeaders + ("Referer" to watchUrl),
+                    headers = baseWatchHeaders + ("Referer" to finalWatchUrl),
+                    cookies = sessionCookies,
                     interceptor = cfInterceptor
                 )
                 if (dlResponse.isSuccessful) {
+                    sessionCookies.putAll(dlResponse.cookies)
                     dlResponse.document.select("a.btn-down[href], a[href*='/d/']").forEach { a ->
-                        val href = a.absUrl("href").ifBlank { a.attr("href") }
-                        val link = makeAbsoluteUrl(href)
-                        if (!link.isNullOrBlank()) embedUrls.add(link)
+                        if (!isHiddenOrTrapElement(a)) {
+                            val href = a.absUrl("href").ifBlank { a.attr("href") }
+                            val link = makeAbsoluteUrl(href)
+                            if (!link.isNullOrBlank()) embedUrls.add(link)
+                        }
                     }
-                } else {
-                    Log.w(logTag, "download page $downloadUrl returned code ${dlResponse.code}")
                 }
             }
         } catch (e: Exception) {
@@ -463,24 +609,34 @@ class Shahid4u : MainAPI() {
 
         if (embedUrls.isEmpty()) {
             Log.e(logTag, "loadLinks -> no embed urls found on $watchUrl")
-            return false
+            return@coroutineScope false
         }
 
-        val results = embedUrls.toList().amap { embedUrl ->
-            try {
-                resolveEmbedUrl(embedUrl, watchUrl, subtitleCallback, callback)
-            } catch (e: Exception) {
-                Log.w(logTag, "resolveEmbedUrl failed ($embedUrl): ${e.message}")
-                false
+        // ── 3. حل روابط /m/... وتمرير المشغلات الخارجية إلى loadExtractor ──
+        val extractSem = Semaphore(4)
+        val results = embedUrls.toList().map { embedUrl ->
+            async {
+                extractSem.withPermit {
+                    try {
+                        resolveEmbedUrl(
+                            embedUrl = embedUrl,
+                            watchUrl = finalWatchUrl,
+                            userAgent = userAgent,
+                            sessionCookies = sessionCookies,
+                            subtitleCallback = subtitleCallback,
+                            callback = callback
+                        )
+                    } catch (e: Exception) {
+                        Log.w(logTag, "resolveEmbedUrl failed ($embedUrl): ${e.message}")
+                        false
+                    }
+                }
             }
-        }
+        }.awaitAll()
 
-        return results.any { it }
+        return@coroutineScope results.any { it }
     }
 
-    /**
-     * فحص إدخالات سيرفرات الفخ (canary) التي يضيفها الموقع ولا تمثل سيرفراً حقيقياً.
-     */
     private fun isCanaryServer(name: String?, rank: Int?, url: String?): Boolean {
         if (rank != null && rank >= 900000) return true
         val n = (name ?: "").lowercase()
@@ -489,9 +645,6 @@ class Shahid4u : MainAPI() {
         return u.contains("/media/watch/") || u.contains("/media/api/") || u.contains("/media/page/")
     }
 
-    /**
-     * استخراج روابط السيرفرات من كتل JSON.parse المضمّنة في الصفحة.
-     */
     private fun parseEmbedUrls(html: String): List<String> {
         val out = linkedSetOf<String>()
         val cleaned = html
@@ -538,33 +691,82 @@ class Shahid4u : MainAPI() {
         return out.toList()
     }
 
-    /**
-     * حلّ رابط سيرفر: إما تمريره إلى loadExtractor، أو فتح صفحة داخلية والبحث عن iframe،
-     * أو إرسال رابط مباشر (m3u8/mp4) كرابط تشغيل.
-     */
     private suspend fun resolveEmbedUrl(
         embedUrl: String,
         watchUrl: String,
+        userAgent: String,
+        sessionCookies: Map<String, String>,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
+        callback: (ExtractorLink) -> Unit,
+        depth: Int = 0
     ): Boolean {
+        if (depth > 4) return false
         val target = makeAbsoluteUrl(embedUrl) ?: return false
         val targetHost = runCatching { URI(target).host }.getOrNull()
         val mainHost = runCatching { URI(mainUrl).host }.getOrNull()
 
         if (targetHost != null && mainHost != null && targetHost.equals(mainHost, ignoreCase = true)) {
             return runCatching {
-                val page = httpGet(target, referer = watchUrl)
-                val iframe = page.selectFirst("iframe[src]")
-                if (iframe != null) {
-                    val src = iframe.absUrl("src").ifBlank { makeAbsoluteUrl(iframe.attr("src")) }
-                    if (!src.isNullOrBlank()) {
-                        return@runCatching resolveEmbedUrl(src, watchUrl, subtitleCallback, callback)
+                val navHeaders = mapOf(
+                    "User-Agent" to userAgent,
+                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
+                    "Upgrade-Insecure-Requests" to "1",
+                    "Referer" to watchUrl,
+                    "Sec-Fetch-Site" to "same-origin",
+                    "Sec-Fetch-Mode" to "navigate",
+                    "Sec-Fetch-Dest" to "iframe",
+                    "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+                    "sec-ch-ua-mobile" to "?1",
+                    "sec-ch-ua-platform" to "\"Android\""
+                )
+
+                val resp = app.get(
+                    target,
+                    headers = navHeaders,
+                    cookies = sessionCookies,
+                    allowRedirects = false,
+                    interceptor = cfInterceptor
+                )
+
+                if (resp.code in 301..308) {
+                    val location = resp.headers["Location"]?.trim()
+                    if (!location.isNullOrBlank()) {
+                        val nextUrl = runCatching { URI(target).resolve(location).toString() }
+                            .getOrElse { makeAbsoluteUrl(location) ?: location }
+                        return@runCatching resolveEmbedUrl(
+                            nextUrl, watchUrl, userAgent, sessionCookies, subtitleCallback, callback, depth + 1
+                        )
                     }
                 }
-                val innerLinks = parseEmbedUrls(page.outerHtml())
-                for (inner in innerLinks) {
-                    if (resolveEmbedUrl(inner, watchUrl, subtitleCallback, callback)) return@runCatching true
+
+                if (resp.code in 200..299) {
+                    val html = resp.text
+                    val doc = resp.document
+
+                    for (iframe in doc.select("iframe[src]")) {
+                        val src = iframe.absUrl("src").ifBlank { makeAbsoluteUrl(iframe.attr("src")) }
+                        if (!src.isNullOrBlank() && !src.contains("cdn-cgi")) {
+                            return@runCatching resolveEmbedUrl(
+                                src, watchUrl, userAgent, sessionCookies, subtitleCallback, callback, depth + 1
+                            )
+                        }
+                    }
+
+                    val jsRedirect = Regex("""(?:window\.)?location(?:\.href)?\s*=\s*["'](https?://[^"']+)["']""")
+                        .find(html)?.groupValues?.get(1)
+                    if (!jsRedirect.isNullOrBlank()) {
+                        return@runCatching resolveEmbedUrl(
+                            jsRedirect, watchUrl, userAgent, sessionCookies, subtitleCallback, callback, depth + 1
+                        )
+                    }
+
+                    val innerLinks = parseEmbedUrls(html)
+                    for (inner in innerLinks) {
+                        if (resolveEmbedUrl(inner, watchUrl, userAgent, sessionCookies, subtitleCallback, callback, depth + 1)) {
+                            return@runCatching true
+                        }
+                    }
                 }
                 false
             }.getOrDefault(false)
@@ -591,5 +793,4 @@ class Shahid4u : MainAPI() {
         return loadExtractor(target, watchUrl, subtitleCallback, callback)
     }
 }
-
-        
+}
