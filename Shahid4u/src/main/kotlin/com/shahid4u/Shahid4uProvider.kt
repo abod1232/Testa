@@ -8,7 +8,5 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class Shahid4uProvider : Plugin() {
     override fun load(context: Context) {
         registerMainAPI(Shahid4u())
-        registerExtractorAPI(ExternalEarnVidsExtractor())
-
     }
 }
