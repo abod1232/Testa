@@ -454,8 +454,6 @@ class Shahid4u : MainAPI() {
         val sessionCookies = mutableMapOf<String, String>()
         val embedUrls = linkedSetOf<String>()
         var finalWatchUrl = watchUrl
-
-        // ── 1. جلب صفحة المشاهدة + استخراج التوكنات + POST /watch/resolve ──
         try {
             val watchResponse = app.get(
                 watchUrl,
@@ -571,7 +569,6 @@ class Shahid4u : MainAPI() {
 
                 embedUrls.addAll(resolvedMUrls)
             } else {
-                // احتياط في حال تغيرت صفحة ما وعادت للطريقة القديمة
                 embedUrls.addAll(parseEmbedUrls(htmlContent))
                 watchDoc.select("iframe[src]").forEach { iframe ->
                     val src = iframe.absUrl("src").ifBlank { iframe.attr("src") }
@@ -581,8 +578,6 @@ class Shahid4u : MainAPI() {
         } catch (e: Exception) {
             Log.e(logTag, "loadLinks -> failed on watch page $watchUrl: ${e.message}")
         }
-
-        // ── 2. جلب روابط التحميل الإضافية من /download/ (اختياري) ──
         try {
             val downloadUrl = watchUrl.replace("/watch/", "/download/")
             if (downloadUrl != watchUrl) {
@@ -611,8 +606,6 @@ class Shahid4u : MainAPI() {
             Log.e(logTag, "loadLinks -> no embed urls found on $watchUrl")
             return@coroutineScope false
         }
-
-        // ── 3. حل روابط /m/... وتمرير المشغلات الخارجية إلى loadExtractor ──
         val extractSem = Semaphore(4)
         val results = embedUrls.toList().map { embedUrl ->
             async {
