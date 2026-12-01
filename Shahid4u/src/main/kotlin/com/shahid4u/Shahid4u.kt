@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.Dispatchers
 
 class Shahid4u : MainAPI() {
     override var mainUrl = "https://shahheed4u.co/"
@@ -41,6 +42,8 @@ class Shahid4u : MainAPI() {
         private val requestTimestamps = mutableListOf<Long>()
         private const val WINDOW_DURATION_MS = 15000L // 15 ثانية بالضبط
         private const val MAX_REQUESTS_IN_WINDOW = 5  // الحد الأقصى 5 طلبات في النافذة
+        private val STREAM_REGEX =
+            Regex("""["'](https?:\\?/\\?/[^"'\s]+?\.(?:m3u8|mp4|mkv|mpd)[^"'\s]*)["']""")
     }
 
     private data class PlayerResponse(
@@ -850,5 +853,4 @@ class Shahid4u : MainAPI() {
 
         return loadExtractor(target, watchUrl, subtitleCallback, callback)
     }
-}
 }
