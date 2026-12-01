@@ -1,28 +1,24 @@
 package com.shahid4u
 
-import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.*
-import com.lagradost.cloudstream3.utils.AppUtils.parseJson
-import org.jsoup.nodes.Element
 import android.util.Log
-import com.fasterxml.jackson.annotation.JsonProperty
-import com.lagradost.cloudstream3.amap
+import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.CloudflareKiller
-import okhttp3.Interceptor
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
-import java.net.URI
-import java.net.URLEncoder
+import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
-import kotlinx.coroutines.Dispatchers
+import org.json.JSONObject
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import java.net.URI
+import java.net.URLEncoder
+import java.util.Collections
 
 class Shahid4u : MainAPI() {
     override var mainUrl = "https://shahheed4u.co/"
@@ -31,39 +27,26 @@ class Shahid4u : MainAPI() {
     override var lang = "ar"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
-    private val logTag = "Shahid4uProvider"
-    private var resolvedReferer: String? = null
-
-    private data class Server(
-        @JsonProperty("name") val name: String,
-        @JsonProperty("url") val url: String
-    )
-    companion object {
-        private val requestTimestamps = mutableListOf<Long>()
-        private const val WINDOW_DURATION_MS = 15000L // 15 ثانية بالضبط
-        private const val MAX_REQUESTS_IN_WINDOW = 5  // الحد الأقصى 5 طلبات في النافذة
-        private val STREAM_REGEX =
-            Regex("""["'](https?:\\?/\\?/[^"'\s]+?\.(?:m3u8|mp4|mkv|mpd)[^"'\s]*)["']""")
-    }
-
-    private data class PlayerResponse(
-        @JsonProperty("player_url") val playerUrl: String?
-    )
-    private val TRANSPARENT_PNG_DATA_URI =
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
     override var sequentialMainPage = true
     override var sequentialMainPageDelay = 50L
     override var sequentialMainPageScrollDelay = 50L
 
+    private val logTag = "Shahid4uProvider"
     private val cloudflareKiller by lazy { CloudflareKiller() }
     private val cfInterceptor: Interceptor get() = cloudflareKiller
+
+    companion object {
+        private const val TRANSPARENT_PNG_DATA_URI =
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
+        private val BG_URL_REGEX = Regex("""url\(\s*['"]?([^'")\s]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+        private val STREAM_REGEX =
+            Regex("""["'](https?:\\?/\\?/[^"'\s]+?\.(?:m3u8|mp4|mkv|mpd)[^"'\s]*)["']""")
+    }
+
     private fun encodeUri(url: String): String {
         return try {
             url.toCharArray().joinToString("") { char ->
-                if (char.code <= 127) char.toString() else URLEncoder.encode(
-                    char.toString(),
-                    "UTF-8"
-                )
+                if (char.code <= 127) char.toString() else URLEncoder.encode(char.toString(), "UTF-8")
             }
         } catch (e: Exception) {
             mainUrl
@@ -71,31 +54,12 @@ class Shahid4u : MainAPI() {
     }
 
     private fun buildBrowserHeaders(referer: String? = null): Map<String, String> {
-        val ref = referer ?: resolvedReferer ?: mainUrl
-        val safeRef = encodeUri(ref) // <-- تنظيف الرابط هنا
-
+        val safeRef = encodeUri(referer ?: mainUrl)
         return mapOf(
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
             "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8",
-            "Referer" to safeRef, // <-- استخدام الرابط الآمن
-            "Connection" to "keep-alive",
-            "Upgrade-Insecure-Requests" to "1",
-            "Sec-Fetch-Site" to "same-origin",
-            "Sec-Fetch-Mode" to "navigate",
-            "Sec-Fetch-Dest" to "document"
-        )
-    }
-
-    private fun posterheader(referer: String? = null): Map<String, String> {
-        val ref = referer ?: resolvedReferer ?: mainUrl
-        val safeRef = encodeUri(ref) // <-- تنظيف الرابط هنا
-
-        return mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-            "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8",
-            "Referer" to safeRef, // <-- استخدام الرابط الآمن
+            "Referer" to safeRef,
             "Connection" to "keep-alive",
             "Upgrade-Insecure-Requests" to "1",
             "Sec-Fetch-Site" to "same-origin",
@@ -106,14 +70,12 @@ class Shahid4u : MainAPI() {
 
     private fun buildMergedHeaders(url: String, referer: String? = null): Map<String, String> {
         val base = buildBrowserHeaders(referer).toMutableMap()
-
         return try {
             val cloudHeaders = cloudflareKiller.getCookieHeaders(url).toMultimap()
                 .mapValues { entry -> entry.value.joinToString("; ") }
             base.putAll(cloudHeaders)
             base
         } catch (e: Exception) {
-            Log.w(logTag, "buildMergedHeaders -> failed to get cloudflare headers: ${e.message}")
             base
         }
     }
@@ -125,100 +87,84 @@ class Shahid4u : MainAPI() {
             p.startsWith("http://", true) || p.startsWith("https://", true) -> p
             p.startsWith("//") -> "https:$p"
             p.startsWith("/") -> mainUrl.trimEnd('/') + p
-            else -> {
-                mainUrl + p
-            }
+            else -> mainUrl + p
         }
     }
 
-    private suspend fun httpGet(
-    url: String,
-    referer: String? = null
-): org.jsoup.nodes.Document {
+    private suspend fun httpGet(url: String, referer: String? = null): Document {
+        val headers = buildMergedHeaders(url, referer)
+        val safeRef = encodeUri(referer ?: mainUrl)
 
-    val headers = buildMergedHeaders(url, referer)
-    val safeRef = encodeUri(referer ?: mainUrl)
-
-    val response = app.get(
-        url,
-        referer = safeRef,
-        headers = headers,
-        interceptor = cfInterceptor
-    )
-
-    val finalUrl = response.url
-
-    try {
-        val requestedUri = URI(url)
-        val finalUri = URI(finalUrl)
-        val currentMainUri = URI(mainUrl)
-
-        val requestedHost = requestedUri.host
-        val finalHost = finalUri.host
-        val mainHost = currentMainUri.host
-
-    
-        if (
-            !requestedHost.isNullOrBlank() &&
-            !finalHost.isNullOrBlank() &&
-            !mainHost.isNullOrBlank() &&
-            requestedHost.equals(mainHost, ignoreCase = true) &&
-            !finalHost.equals(requestedHost, ignoreCase = true)
-        ) {
-            val newMainUrl = "${finalUri.scheme}://${finalUri.authority}/"
-
-            mainUrl = newMainUrl
-
-            Log.d(
-                logTag,
-                "mainUrl changed بسبب redirect: $mainUrl"
-            )
-        }
-
-    } catch (e: Exception) {
-        Log.w(
-            logTag,
-            "Failed to process redirect: ${e.message}"
+        val response = app.get(
+            url,
+            referer = safeRef,
+            headers = headers,
+            interceptor = cfInterceptor
         )
+
+        try {
+            val requestedHost = URI(encodeUri(url)).host
+            val finalUri = URI(encodeUri(response.url))
+            val mainHost = URI(mainUrl).host
+
+            if (
+                !requestedHost.isNullOrBlank() &&
+                !finalUri.host.isNullOrBlank() &&
+                !mainHost.isNullOrBlank() &&
+                requestedHost.equals(mainHost, ignoreCase = true) &&
+                !finalUri.host.equals(requestedHost, ignoreCase = true)
+            ) {
+                mainUrl = "${finalUri.scheme}://${finalUri.authority}/"
+                Log.d(logTag, "mainUrl changed due to redirect: $mainUrl")
+            }
+        } catch (e: Exception) {
+            Log.w(logTag, "Failed to process redirect: ${e.message}")
+        }
+
+        return response.document
     }
 
-    return response.document
-}
+    private fun extractPosterFromElement(el: Element?): String? {
+        if (el == null) return null
+        val style = el.attr("style")
+        val bgUrl = BG_URL_REGEX.find(style)?.groupValues?.get(1)
+        if (!bgUrl.isNullOrBlank()) return makeAbsoluteUrl(bgUrl)
+
+        val img = el.selectFirst("img")
+        val imgSrc = img?.attr("data-src")?.ifBlank { img.attr("src") }
+        return makeAbsoluteUrl(imgSrc)
+    }
 
     private fun parseCard(element: Element): SearchResponse? {
-        val linkElement = element.selectFirst("a.show.card, a.glide_post, a")
-        if (linkElement == null) return null
-
+        val linkElement = element.selectFirst("a.show-card, a.show.card, a.glide_post, a") ?: return null
         val href = linkElement.attr("href").ifBlank { linkElement.absUrl("href") }
+        if (href.isBlank()) return null
 
-        val mainTitle = element.selectFirst("p.title")?.text()?.trim()
-        val description = element.selectFirst("p.description")?.text()?.trim()
-        val title = if (!mainTitle.isNullOrBlank()) {
-            if (!description.isNullOrBlank()) "$mainTitle - $description" else mainTitle
-        } else {
-            element.selectFirst("div.card-content")?.text()?.trim()
-                ?: element.selectFirst("h3")?.text()?.trim()
-        }
+        val title = element.selectFirst("p.title")?.text()?.trim()
+            ?: element.selectFirst("div.card-content")?.text()?.trim()
+            ?: element.selectFirst("h3")?.text()?.trim()
+            ?: element.selectFirst("img[alt]")?.attr("alt")?.trim()
         if (title.isNullOrBlank()) return null
 
-        val posterStyle = linkElement.attr("style")
-        var posterUrl = Regex("""url\(['"]?(.*?)['"]?\)""").find(posterStyle)?.groupValues?.get(1)
-        if (posterUrl.isNullOrBlank()) posterUrl = element.selectFirst("img")?.attr("data-src")
-        if (posterUrl.isNullOrBlank()) posterUrl = element.selectFirst("img")?.attr("src")
-        posterUrl = makeAbsoluteUrl(posterUrl) ?: TRANSPARENT_PNG_DATA_URI
+        val posterUrl = extractPosterFromElement(linkElement)
+            ?: extractPosterFromElement(element)
+            ?: TRANSPARENT_PNG_DATA_URI
 
-        val isTvSeries =
-            element.selectFirst(".ep_num, .الحلقة") != null || href.contains("/episode/")
+        val isTvSeries = element.selectFirst("span.ep, .ep_num") != null ||
+            href.contains("/episode/") ||
+            href.contains("/series/") ||
+            href.contains("/season/")
 
+        val headers = buildBrowserHeaders()
         return if (isTvSeries) {
             newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
                 this.posterUrl = posterUrl
-                this.posterHeaders = posterheader()
+                this.posterHeaders = headers
             }
         } else {
             newMovieSearchResponse(title, href, TvType.Movie) {
                 this.posterUrl = posterUrl
-                this.posterHeaders = posterheader()
+                this.posterHeaders = headers
             }
         }
     }
@@ -240,16 +186,10 @@ class Shahid4u : MainAPI() {
         val homePageList = mutableListOf<HomePageList>()
         val document = httpGet(mainUrl, referer = mainUrl)
 
-        try {
-            val sliderItems =
-                document.select("div.glide li.glide__slide:not(.glide__slide--clone)").mapNotNull {
-                    parseCard(it)
-                }
-            if (sliderItems.isNotEmpty()) {
-                homePageList.add(HomePageList("أبرز العروض", sliderItems))
-            }
-        } catch (e: Exception) {
-            Log.e(logTag, "Error parsing slider items: ${e.message}")
+        val sliderItems = document.select("div.glide li.glide__slide:not(.glide__slide--clone)")
+            .mapNotNull { parseCard(it) }
+        if (sliderItems.isNotEmpty()) {
+            homePageList.add(HomePageList("أبرز العروض", sliderItems))
         }
 
         val categories = listOf(
@@ -259,10 +199,9 @@ class Shahid4u : MainAPI() {
         for ((title, url) in categories) {
             try {
                 val doc = httpGet(url, referer = mainUrl)
-                val items =
-                    doc.select("div.shows-container.row div[class*=col-]").take(40).mapNotNull {
-                        parseCard(it)
-                    }
+                val items = doc.select("div.shows-container.row div[class*=col-]")
+                    .take(40)
+                    .mapNotNull { parseCard(it) }
                 if (items.isNotEmpty()) homePageList.add(HomePageList(title, items, true))
             } catch (e: Exception) {
                 Log.e(logTag, "Failed to load category '$title': ${e.message}")
@@ -275,147 +214,154 @@ class Shahid4u : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val searchUrl = "${mainUrl}search?s=$encoded"
-
         return try {
             val document = httpGet(searchUrl, referer = mainUrl)
-            val resultItems = document.select("div.shows-container.row div[class*=col-]")
-
-            if (resultItems.isEmpty()) return emptyList()
-
-            resultItems.mapIndexedNotNull { index, element ->
-                try {
-                    parseCard(element)
-                } catch (e: Exception) {
-                    null
-                }
-            }
+            document.select("div.shows-container.row div[class*=col-]").mapNotNull { parseCard(it) }
         } catch (e: Exception) {
             emptyList()
         }
     }
 
-    override suspend fun load(url: String): LoadResponse {
+    override suspend fun load(url: String): LoadResponse = coroutineScope {
         val document = httpGet(url)
+        val headers = buildBrowserHeaders()
 
-        val title = document.selectFirst("span.title")?.text()?.trim() ?: "غير متوفر"
+        val rawTitle = document.selectFirst(".info-side h1.title, h1.title, h1")?.text()?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: document.title().substringBefore(" - شاهد فور يو").trim().ifEmpty { "غير متوفر" }
 
-        val poster = document.selectFirst("div.poster-side img")?.attr("src")
-            ?: document.selectFirst("meta[property='og:image']")?.attr("content")
+        val poster = extractPosterFromElement(document.selectFirst(".poster-side .poster"))
+            ?: document.selectFirst(".poster-side img")?.attr("src")?.let(::makeAbsoluteUrl)
+            ?: document.selectFirst("meta[property='og:image']")?.attr("content")?.let(::makeAbsoluteUrl)
 
-        val plot = document.selectFirst("span.description")?.text()?.trim()
+        val plot = document.selectFirst(".info-side .description, div.description")?.text()?.trim()
 
-        val tags = document
-            .select("div.qualities span.q-tag a")
-            .map { it.text() }
+        val year = document.selectFirst(".info-side a[href*='/release-year/']")?.text()?.trim()
+            ?.toIntOrNull()
 
-        val seasons = document.select(
-            "div.w-100.bg-main.rounded.my-4 a.epss[href*='/season/']"
-        )
+        val tags = linkedSetOf<String>().apply {
+            document.select(".info-side a[href*='/genre/']").forEach { a ->
+                a.text().trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+            document.select(".info-side a[href*='/category/']").forEach { a ->
+                a.text().trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+            document.select(".info-side .qualities a").forEach { a ->
+                a.text().trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+        }.toList()
 
+        val actors = mutableListOf<ActorData>().apply {
+            val seen = hashSetOf<String>()
+            fun collectRole(selector: String, role: String?) {
+                document.select(selector).forEach { a ->
+                    val personName = a.text().trim()
+                    if (personName.isNotEmpty() && seen.add("$role:$personName")) {
+                        val imgSrc = a.selectFirst("img")?.attr("src")
+                            ?.takeIf { it.isNotBlank() && !it.contains("avatar.png") }
+                            ?.let(::makeAbsoluteUrl)
+                        add(ActorData(Actor(personName, imgSrc), roleString = role))
+                    }
+                }
+            }
+            collectRole(".stuff a[href*='/actor/']", null)
+            collectRole(".stuff a[href*='/director/']", "إخراج")
+            collectRole(".stuff a[href*='/writer/']", "تأليف")
+        }
+
+        val recommendations = document.select("div.glide li.glide__slide:not(.glide__slide--clone)")
+            .mapNotNull { parseCard(it) }
+            .distinctBy { it.url }
+
+        fun parseEpisodesFromDoc(doc: Document, seasonNum: Int): List<Episode> {
+            return doc.select("a.epss[href*='/episode/']").mapNotNull { epEl ->
+                val epUrl = makeAbsoluteUrl(epEl.attr("href")) ?: return@mapNotNull null
+                val spanNum = epEl.select("span").lastOrNull()?.text()?.trim()?.toIntOrNull()
+                val epNum = spanNum ?: Regex("""\d+""").find(epEl.text())?.value?.toIntOrNull()
+                val epTitle = if (epNum != null) "الحلقة $epNum" else epEl.text().trim()
+
+                newEpisode(epUrl) {
+                    this.name = epTitle
+                    this.episode = epNum
+                    this.season = seasonNum
+                    this.posterUrl = poster
+                }
+            }
+        }
+
+        val seasons = document.select("a.epss[href*='/season/']")
+        val currentInlineEpisodes = document.select("a.epss[href*='/episode/']")
         val episodes = ArrayList<Episode>()
 
         if (seasons.isNotEmpty()) {
-            val batchSize = 5           // 5 طلبات كحد أقصى صارم بالتوازي
-            val delayDuration = 15000L   // 15 ثانية بالضبط
-            val seasonBatches = seasons.chunked(batchSize)
+            val sem = Semaphore(5)
+            val perSeason = seasons.mapIndexed { idx, seasonEl ->
+                val seasonUrl = makeAbsoluteUrl(seasonEl.attr("href"))
+                val seasonNum = seasonEl.select("span").lastOrNull()?.text()?.trim()?.toIntOrNull()
+                    ?: Regex("""\d+""").find(seasonEl.text())?.value?.toIntOrNull()
+                    ?: (idx + 1)
 
-            seasonBatches.forEachIndexed { index, batch ->
-                Log.d(logTag, "🚀 إرسال الدفعة ${index + 1}/${seasonBatches.size} بالتوازي (العدد: ${batch.size} مواسم)...")
-                batch.amap { seasonElement ->
-                    val seasonUrl = seasonElement.attr("href")
-                    val seasonText = seasonElement.text().trim()
-
-                    val seasonNumber = Regex("""الموسم\s*(\d+)""")
-                        .find(seasonText)
-                        ?.groupValues
-                        ?.get(1)
-                        ?.toIntOrNull()
-                        ?: Regex("""\d+""").find(seasonText)?.value?.toIntOrNull()
-
-                    try {
-                        val seasonDoc = httpGet(seasonUrl, referer = url)
-
-                        val seasonEps = seasonDoc
-                            .select("div.w-100.bg-main.rounded.my-4 a.epss:not([href*='/season/'])")
-                            .mapNotNull { episodeElement ->
-                                val epName = episodeElement.text().trim()
-                                val epUrl = episodeElement.attr("href")
-                                val episodeNumber = Regex("""\d+""").find(epName)?.value?.toIntOrNull()
-
-                                newEpisode(epUrl) {
-                                    this.name = epName
-                                    this.episode = episodeNumber
-                                    this.season = seasonNumber
-                                    this.posterUrl = poster
-                                }
+                async(Dispatchers.IO) {
+                    if (seasonEl.hasClass("active") && currentInlineEpisodes.isNotEmpty()) {
+                        parseEpisodesFromDoc(document, seasonNum)
+                    } else if (!seasonUrl.isNullOrBlank()) {
+                        sem.withPermit {
+                            runCatching {
+                                val seasonDoc = httpGet(seasonUrl, referer = url)
+                                parseEpisodesFromDoc(seasonDoc, seasonNum)
+                            }.getOrElse { e ->
+                                Log.e(logTag, "Failed to load season $seasonUrl: ${e.message}")
+                                emptyList()
                             }
-
-                        synchronized(episodes) {
-                            episodes.addAll(seasonEps)
                         }
-
-                    } catch (e: Exception) {
-                        Log.e(logTag, "Failed to load season $seasonUrl: ${e.message}")
+                    } else {
+                        emptyList()
                     }
                 }
-                if (index < seasonBatches.size - 1) {
-                    Log.d(logTag, "⏳ تم إرسال 5 طلبات.. انتظار 15 ثانية قبل إرسال باقي المواسم...")
-                    kotlinx.coroutines.delay(delayDuration)
-                }
-            }
+            }.awaitAll()
 
-        } else {
-            document
-                .select("div.w-100.bg-main.rounded.my-4 a.epss:not([href*='/season/'])")
-                .forEach { episodeElement ->
-                    val epName = episodeElement.text().trim()
-                    val epUrl = episodeElement.attr("href")
-                    val episodeNumber = Regex("""\d+""").find(epName)?.value?.toIntOrNull()
-
-                    episodes.add(
-                        newEpisode(epUrl) {
-                            this.name = epName
-                            this.episode = episodeNumber
-                            this.season = 1
-                            this.posterUrl = poster
-                        }
-                    )
-                }
+            episodes.addAll(perSeason.flatten())
+        } else if (currentInlineEpisodes.isNotEmpty()) {
+            val activeSeasonNum = Regex("""الموسم\s*(\d+)""").find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            episodes.addAll(parseEpisodesFromDoc(document, activeSeasonNum))
         }
 
-        val sortedEpisodes = episodes.sortedWith(
-            compareBy(
-                { it.season ?: 0 },
-                { it.episode ?: 0 }
-            )
-        )
+        val sortedEpisodes = episodes
+            .distinctBy { it.data }
+            .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
 
-        return if (sortedEpisodes.isNotEmpty()) {
-            newTvSeriesLoadResponse(
-                title,
-                url,
-                TvType.TvSeries,
-                sortedEpisodes
-            ) {
+        val isSeriesPage = sortedEpisodes.isNotEmpty() ||
+            url.contains("/series/") ||
+            url.contains("/season/") ||
+            url.contains("/episode/")
+
+        return if (isSeriesPage) {
+            val seriesTitle = document.selectFirst("nav.bc a[href*='/series/']")?.text()?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: rawTitle
+
+            newTvSeriesLoadResponse(seriesTitle, url, TvType.TvSeries, sortedEpisodes) {
                 this.posterUrl = poster
-                this.posterHeaders = posterheader()
+                this.posterHeaders = headers
                 this.plot = plot
+                this.year = year
                 this.tags = tags
+                if (actors.isNotEmpty()) this.actors = actors
+                if (recommendations.isNotEmpty()) this.recommendations = recommendations
             }
         } else {
-            newMovieLoadResponse(
-                title,
-                url,
-                TvType.Movie,
-                url
-            ) {
+            newMovieLoadResponse(rawTitle, url, TvType.Movie, url) {
                 this.posterUrl = poster
-                this.posterHeaders = posterheader()
+                this.posterHeaders = headers
                 this.plot = plot
+                this.year = year
                 this.tags = tags
+                if (actors.isNotEmpty()) this.actors = actors
+                if (recommendations.isNotEmpty()) this.recommendations = recommendations
             }
         }
     }
+
     private fun isHiddenOrTrapElement(el: Element): Boolean {
         if (el.hasAttr("data-honeytoken") || el.hasAttr("hidden")) return true
         if (el.attr("aria-hidden").equals("true", ignoreCase = true)) return true
@@ -450,8 +396,8 @@ class Shahid4u : MainAPI() {
                 "Upgrade-Insecure-Requests" to "1"
             )
 
-            val allSeenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-            val rawCandidates = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String?>>())
+            val allSeenLinks = Collections.synchronizedSet(mutableSetOf<String>())
+            val rawCandidates = Collections.synchronizedList(mutableListOf<Pair<String, String?>>())
 
             fun addCandidate(raw: String?, name: String?) {
                 if (raw.isNullOrBlank()) return
@@ -461,6 +407,7 @@ class Shahid4u : MainAPI() {
                     rawCandidates.add(Pair(normalized, name))
                 }
             }
+
             val watchResp = app.get(watchUrl, headers = watchHeaders, interceptor = cfInterceptor)
             val cookies = watchResp.cookies.toMutableMap()
             val refererUrl = encodeUri(watchResp.url.ifBlank { watchUrl })
@@ -482,14 +429,11 @@ class Shahid4u : MainAPI() {
                 .ifEmpty { doc.select("#servers button.btn-server[data-token]") }
                 .filter { btn ->
                     val tok = btn.attr("data-token").trim()
-                    val style = btn.attr("style").lowercase().replace(" ", "")
-                    tok.isNotEmpty() &&
-                        !trapTokens.contains(tok) &&
-                        !btn.hasAttr("data-honeytoken") &&
-                        !style.contains("display:none")
+                    tok.isNotEmpty() && !trapTokens.contains(tok) && !isHiddenOrTrapElement(btn)
                 }
                 .map { it.text().trim().ifBlank { "Server" } to it.attr("data-token").trim() }
                 .distinctBy { it.second }
+
             if (csrfToken.isNotEmpty() && watchKey.isNotEmpty() && servers.isNotEmpty()) {
                 val uri = runCatching { URI(refererUrl) }.getOrNull()
                 val origin = if (uri != null) "${uri.scheme}://${uri.authority}" else mainUrl.trimEnd('/')
@@ -507,7 +451,7 @@ class Shahid4u : MainAPI() {
                     "Sec-Fetch-Dest" to "empty"
                 )
 
-                val semResolve = Semaphore(3)
+                val semResolve = Semaphore(4)
                 servers.mapIndexed { idx, (sName, sTok) ->
                     async(Dispatchers.IO) {
                         semResolve.withPermit {
@@ -563,6 +507,7 @@ class Shahid4u : MainAPI() {
                     }
                 }.awaitAll()
             }
+
             val candidates = rawCandidates.toList()
             val semaphore = Semaphore(8)
 
@@ -593,7 +538,9 @@ class Shahid4u : MainAPI() {
                             timeout = 8,
                             allowRedirects = true
                         ).url
-                    } catch (e: Exception) { targetUrl }
+                    } catch (e: Exception) {
+                        targetUrl
+                    }
 
                     if (finalUrl != targetUrl) {
                         try {
@@ -698,159 +645,4 @@ class Shahid4u : MainAPI() {
 
     private fun originOf(url: String): String =
         Regex("^(https?://[^/]+)").find(url)?.value ?: url
-    private fun isCanaryServer(name: String?, rank: Int?, url: String?): Boolean {
-        if (rank != null && rank >= 900000) return true
-        val n = (name ?: "").lowercase()
-        if (n.contains("backup") || n.contains("mirror") || n.contains("cdn player")) return true
-        val u = (url ?: "").lowercase()
-        return u.contains("/media/watch/") || u.contains("/media/api/") || u.contains("/media/page/")
-    }
-
-    private fun parseEmbedUrls(html: String): List<String> {
-        val out = linkedSetOf<String>()
-        val cleaned = html
-            .replace("&quot;", "\"")
-            .replace("&#039;", "'")
-            .replace("&amp;", "&")
-
-        val jsonParseRegex = Regex("""JSON\.parse\(\s*['"]([\s\S]*?)['"]\s*\)""")
-        for (match in jsonParseRegex.findAll(cleaned)) {
-            val raw = match.groupValues[1].replace("\\/", "/")
-            try {
-                val array = JSONArray(raw)
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val url = obj.optString("url").ifBlank { obj.optString("src") }
-                    val name = obj.optString("name")
-                    val rank = obj.optInt("rank", 0)
-                    if (url.isNotBlank() && !isCanaryServer(name, rank, url)) {
-                        out.add(url)
-                    }
-                }
-            } catch (e1: JSONException) {
-                try {
-                    val obj = JSONObject(raw)
-                    val url = obj.optString("url").ifBlank { obj.optString("src") }
-                    val name = obj.optString("name")
-                    val rank = obj.optInt("rank", 0)
-                    if (url.isNotBlank() && !isCanaryServer(name, rank, url)) out.add(url)
-                } catch (e2: JSONException) {
-                    Log.w(logTag, "parseEmbedUrls -> could not parse JSON block: ${e2.message}")
-                }
-            }
-        }
-
-        if (out.isEmpty()) {
-            Regex("""["']url["']\s*:\s*["']((?:\\.|[^"'])+)["']""")
-                .findAll(cleaned)
-                .forEach { m ->
-                    val u = m.groupValues[1].replace("\\/", "/")
-                    if (u.startsWith("http")) out.add(u)
-                }
-        }
-
-        return out.toList()
-    }
-
-    private suspend fun resolveEmbedUrl(
-        embedUrl: String,
-        watchUrl: String,
-        userAgent: String,
-        sessionCookies: Map<String, String>,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit,
-        depth: Int = 0
-    ): Boolean {
-        if (depth > 4) return false
-        val target = makeAbsoluteUrl(embedUrl) ?: return false
-        val targetHost = runCatching { URI(target).host }.getOrNull()
-        val mainHost = runCatching { URI(mainUrl).host }.getOrNull()
-
-        if (targetHost != null && mainHost != null && targetHost.equals(mainHost, ignoreCase = true)) {
-            return runCatching {
-                val navHeaders = mapOf(
-                    "User-Agent" to userAgent,
-                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
-                    "Upgrade-Insecure-Requests" to "1",
-                    "Referer" to watchUrl,
-                    "Sec-Fetch-Site" to "same-origin",
-                    "Sec-Fetch-Mode" to "navigate",
-                    "Sec-Fetch-Dest" to "iframe",
-                    "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
-                    "sec-ch-ua-mobile" to "?1",
-                    "sec-ch-ua-platform" to "\"Android\""
-                )
-
-                val resp = app.get(
-                    target,
-                    headers = navHeaders,
-                    cookies = sessionCookies,
-                    allowRedirects = false,
-                    interceptor = cfInterceptor
-                )
-
-                if (resp.code in 301..308) {
-                    val location = resp.headers["Location"]?.trim()
-                    if (!location.isNullOrBlank()) {
-                        val nextUrl = runCatching { URI(target).resolve(location).toString() }
-                            .getOrElse { makeAbsoluteUrl(location) ?: location }
-                        return@runCatching resolveEmbedUrl(
-                            nextUrl, watchUrl, userAgent, sessionCookies, subtitleCallback, callback, depth + 1
-                        )
-                    }
-                }
-
-                if (resp.code in 200..299) {
-                    val html = resp.text
-                    val doc = resp.document
-
-                    for (iframe in doc.select("iframe[src]")) {
-                        val src = iframe.absUrl("src").ifBlank { makeAbsoluteUrl(iframe.attr("src")) }
-                        if (!src.isNullOrBlank() && !src.contains("cdn-cgi")) {
-                            return@runCatching resolveEmbedUrl(
-                                src, watchUrl, userAgent, sessionCookies, subtitleCallback, callback, depth + 1
-                            )
-                        }
-                    }
-
-                    val jsRedirect = Regex("""(?:window\.)?location(?:\.href)?\s*=\s*["'](https?://[^"']+)["']""")
-                        .find(html)?.groupValues?.get(1)
-                    if (!jsRedirect.isNullOrBlank()) {
-                        return@runCatching resolveEmbedUrl(
-                            jsRedirect, watchUrl, userAgent, sessionCookies, subtitleCallback, callback, depth + 1
-                        )
-                    }
-
-                    val innerLinks = parseEmbedUrls(html)
-                    for (inner in innerLinks) {
-                        if (resolveEmbedUrl(inner, watchUrl, userAgent, sessionCookies, subtitleCallback, callback, depth + 1)) {
-                            return@runCatching true
-                        }
-                    }
-                }
-                false
-            }.getOrDefault(false)
-        }
-
-        val lower = target.lowercase()
-        val isM3u8 = lower.endsWith(".m3u8") || lower.contains(".m3u8?") || lower.contains("/hls/")
-        val isVideo = lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm")
-        if (isM3u8 || isVideo) {
-            callback(
-                newExtractorLink(
-                    source = this.name,
-                    name = "مباشر",
-                    url = target,
-                ) {
-                    this.referer = watchUrl
-                    this.quality = -1
-                    type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                }
-            )
-            return true
-        }
-
-        return loadExtractor(target, watchUrl, subtitleCallback, callback)
-    }
 }
