@@ -431,101 +431,95 @@ class Shahid4u : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean = coroutineScope {
-        val rawWatchUrl = data
-            .replace("/film/", "/watch/")
-            .replace("/episode/", "/watch/")
-            .replace("/download/", "/watch/")
-            .replace("/season/", "/watch/")
-        val watchUrl = encodeUri(makeAbsoluteUrl(rawWatchUrl) ?: rawWatchUrl)
-
-        val userAgent =
-            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
-
-        val baseWatchHeaders = mapOf(
-            "User-Agent" to userAgent,
-            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
-            "Upgrade-Insecure-Requests" to "1",
-            "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
-            "sec-ch-ua-mobile" to "?1",
-            "sec-ch-ua-platform" to "\"Android\""
-        )
-
-        val sessionCookies = mutableMapOf<String, String>()
-        val embedUrls = linkedSetOf<String>()
-        var finalWatchUrl = watchUrl
         try {
-            val watchResponse = app.get(
-                watchUrl,
-                headers = baseWatchHeaders,
-                interceptor = cfInterceptor
+            val rawWatchUrl = data
+                .replace("/film/", "/watch/")
+                .replace("/episode/", "/watch/")
+                .replace("/download/", "/watch/")
+                .replace("/season/", "/watch/")
+            val watchUrl = encodeUri(makeAbsoluteUrl(rawWatchUrl) ?: rawWatchUrl)
+
+            val ua = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+            val watchHeaders = mapOf(
+                "User-Agent" to ua,
+                "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
+                "Upgrade-Insecure-Requests" to "1"
             )
-            sessionCookies.putAll(watchResponse.cookies)
-            finalWatchUrl = encodeUri(watchResponse.url.ifBlank { watchUrl })
 
-            val htmlContent = watchResponse.text
-            val watchDoc = watchResponse.document
+            val allSeenLinks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+            val rawCandidates = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String?>>())
 
-            val csrfToken = Regex("""csrfToken\s*=\s*["']([^"']+)["']""")
-                .find(htmlContent)?.groupValues?.get(1)?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: watchDoc.selectFirst("meta[name=csrf-token]")?.attr("content")?.trim().orEmpty()
+            fun addCandidate(raw: String?, name: String?) {
+                if (raw.isNullOrBlank()) return
+                val cleanLink = raw.trim().replace("&amp;", "&")
+                val normalized = makeAbsoluteUrl(cleanLink)?.trimEnd('/') ?: return
+                if (normalized.startsWith("http") && !normalized.contains("cdn-cgi") && allSeenLinks.add(normalized)) {
+                    rawCandidates.add(Pair(normalized, name))
+                }
+            }
 
-            val watchKey = Regex("""watchResolveKey\s*=\s*["']([^"']+)["']""")
-                .find(htmlContent)?.groupValues?.get(1)?.trim().orEmpty()
+            // 1. جلب صفحة المشاهدة + استخراج توكنات السيرفرات
+            val watchResp = app.get(watchUrl, headers = watchHeaders, interceptor = cfInterceptor)
+            val cookies = watchResp.cookies.toMutableMap()
+            val refererUrl = encodeUri(watchResp.url.ifBlank { watchUrl })
+            val html = watchResp.text
+            val doc = watchResp.document
 
-            val customResolve = Regex("""resolveUrl\s*=\s*["']([^"']+)["']""")
-                .find(htmlContent)?.groupValues?.get(1)?.replace("\\/", "/")?.trim()
+            val csrfToken = Regex("""csrfToken\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)?.trim()
+                ?: doc.selectFirst("meta[name=csrf-token]")?.attr("content")?.trim().orEmpty()
+            val watchKey = Regex("""watchResolveKey\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)?.trim().orEmpty()
+            val resolvePath = Regex("""resolveUrl\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)?.replace("\\/", "/")?.trim()
                 ?: "/watch/resolve"
+            val resolveEndpoint = makeAbsoluteUrl(resolvePath) ?: "${mainUrl.trimEnd('/')}/watch/resolve"
 
-            val resolveEndpoint = makeAbsoluteUrl(customResolve) ?: "${mainUrl.trimEnd('/')}/watch/resolve"
-
-            val trapTokens = watchDoc.select("[data-honeytoken][data-token]")
-                .mapNotNull { it.attr("data-token").trim().takeIf { tok -> tok.isNotEmpty() } }
+            val trapTokens = doc.select("[data-honeytoken][data-token]")
+                .mapNotNull { it.attr("data-token").trim().takeIf(String::isNotEmpty) }
                 .toHashSet()
 
-            val serverTokens = watchDoc.select("#servers .items_container button.btn-server[data-token]")
-                .ifEmpty { watchDoc.select("#servers button.btn-server[data-token]") }
+            val servers = doc.select("#servers .items_container button.btn-server[data-token]")
+                .ifEmpty { doc.select("#servers button.btn-server[data-token]") }
                 .filter { btn ->
                     val tok = btn.attr("data-token").trim()
-                    tok.isNotEmpty() && !trapTokens.contains(tok) && !isHiddenOrTrapElement(btn)
+                    val style = btn.attr("style").lowercase().replace(" ", "")
+                    tok.isNotEmpty() &&
+                        !trapTokens.contains(tok) &&
+                        !btn.hasAttr("data-honeytoken") &&
+                        !style.contains("display:none")
                 }
-                .map { it.attr("data-token").trim() }
-                .distinct()
+                .map { it.text().trim().ifBlank { "Server" } to it.attr("data-token").trim() }
+                .distinctBy { it.second }
 
-            if (csrfToken.isNotEmpty() && watchKey.isNotEmpty() && serverTokens.isNotEmpty()) {
-                val uri = runCatching { URI(finalWatchUrl) }.getOrNull()
+            // 2. جلب /m/... واستخراج رابط الـ iframe منه
+            if (csrfToken.isNotEmpty() && watchKey.isNotEmpty() && servers.isNotEmpty()) {
+                val uri = runCatching { URI(refererUrl) }.getOrNull()
                 val origin = if (uri != null) "${uri.scheme}://${uri.authority}" else mainUrl.trimEnd('/')
-
                 val postHeaders = mapOf(
-                    "User-Agent" to userAgent,
+                    "User-Agent" to ua,
                     "Accept" to "application/json",
                     "Content-Type" to "application/json",
                     "X-CSRF-TOKEN" to csrfToken,
                     "X-Requested-With" to "XMLHttpRequest",
                     "X-FP-Event-ID" to "",
                     "Origin" to origin,
-                    "Referer" to finalWatchUrl,
+                    "Referer" to refererUrl,
                     "Sec-Fetch-Site" to "same-origin",
                     "Sec-Fetch-Mode" to "cors",
-                    "Sec-Fetch-Dest" to "empty",
-                    "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
-                    "sec-ch-ua-mobile" to "?1",
-                    "sec-ch-ua-platform" to "\"Android\""
+                    "Sec-Fetch-Dest" to "empty"
                 )
 
-                val postSem = Semaphore(3)
-                val resolvedMUrls = serverTokens.mapIndexed { idx, serverToken ->
-                    async {
-                        postSem.withPermit {
-                            val elapsedMs = 2200 + (idx * 550)
-                            val bodyJson = JSONObject().apply {
+                val semResolve = Semaphore(3)
+                servers.mapIndexed { idx, (sName, sTok) ->
+                    async(Dispatchers.IO) {
+                        semResolve.withPermit {
+                            val elapsed = 2200 + (idx * 500)
+                            val body = JSONObject().apply {
                                 put("key", watchKey)
-                                put("token", serverToken)
+                                put("token", sTok)
                                 put("human_signal", JSONObject().apply {
                                     put("version", 1)
-                                    put("elapsed_ms", elapsedMs)
-                                    put("visible_ms", elapsedMs)
+                                    put("elapsed_ms", elapsed)
+                                    put("visible_ms", elapsed)
                                     put("pointer", 3 + idx)
                                     put("click", 1 + idx)
                                     put("touch", 0)
@@ -534,102 +528,181 @@ class Shahid4u : MainAPI() {
                                 })
                             }.toString()
 
-                            for (attempt in 0..1) {
-                                val postRes = runCatching {
-                                    app.post(
-                                        resolveEndpoint,
-                                        headers = postHeaders,
-                                        cookies = sessionCookies,
-                                        requestBody = bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()),
-                                        interceptor = cfInterceptor
-                                    )
-                                }.getOrNull() ?: return@withPermit null
+                            val postRes = runCatching {
+                                app.post(
+                                    resolveEndpoint,
+                                    headers = postHeaders,
+                                    cookies = cookies,
+                                    requestBody = body.toRequestBody("application/json; charset=utf-8".toMediaType()),
+                                    interceptor = cfInterceptor
+                                )
+                            }.getOrNull() ?: return@withPermit
 
-                                if (postRes.code == 429 && attempt == 0) {
-                                    delay(800L)
-                                    continue
-                                }
-                                if (postRes.code !in 200..299) return@withPermit null
+                            val json = runCatching { JSONObject(postRes.text) }.getOrNull() ?: return@withPermit
+                            if (!json.optBoolean("ok", false)) return@withPermit
 
-                                synchronized(sessionCookies) {
-                                    sessionCookies.putAll(postRes.cookies)
-                                }
+                            val mUrl = makeAbsoluteUrl(json.optString("url")) ?: return@withPermit
 
-                                val json = runCatching { JSONObject(postRes.text) }.getOrNull()
-                                    ?: return@withPermit null
-                                if (!json.optBoolean("ok", false)) return@withPermit null
+                            // فتح /m/... لجلب <iframe src> أو Location
+                            val mRes = runCatching {
+                                app.get(
+                                    mUrl,
+                                    headers = watchHeaders + ("Referer" to refererUrl),
+                                    cookies = cookies,
+                                    allowRedirects = false,
+                                    interceptor = cfInterceptor
+                                )
+                            }.getOrNull() ?: return@withPermit
 
-                                val rawMUrl = json.optString("url").trim()
-                                return@withPermit makeAbsoluteUrl(rawMUrl)
+                            if (mRes.code in 301..308) {
+                                addCandidate(mRes.headers["Location"], sName)
+                            } else {
+                                val iframeSrc = mRes.document.select("iframe[src]")
+                                    .map { it.absUrl("src").ifBlank { it.attr("src") } }
+                                    .firstOrNull { it.isNotBlank() && !it.contains("cdn-cgi") }
+                                addCandidate(iframeSrc ?: mUrl, sName)
                             }
-                            null
                         }
                     }
-                }.awaitAll().filterNotNull()
-
-                embedUrls.addAll(resolvedMUrls)
-            } else {
-                embedUrls.addAll(parseEmbedUrls(htmlContent))
-                watchDoc.select("iframe[src]").forEach { iframe ->
-                    val src = iframe.absUrl("src").ifBlank { iframe.attr("src") }
-                    if (src.isNotBlank()) embedUrls.add(src)
-                }
+                }.awaitAll()
             }
-        } catch (e: Exception) {
-            Log.e(logTag, "loadLinks -> failed on watch page $watchUrl: ${e.message}")
-        }
-        try {
-            val downloadUrl = watchUrl.replace("/watch/", "/download/")
-            if (downloadUrl != watchUrl) {
-                val dlResponse = app.get(
-                    downloadUrl,
-                    headers = baseWatchHeaders + ("Referer" to finalWatchUrl),
-                    cookies = sessionCookies,
-                    interceptor = cfInterceptor
-                )
-                if (dlResponse.isSuccessful) {
-                    sessionCookies.putAll(dlResponse.cookies)
-                    dlResponse.document.select("a.btn-down[href], a[href*='/d/']").forEach { a ->
-                        if (!isHiddenOrTrapElement(a)) {
-                            val href = a.absUrl("href").ifBlank { a.attr("href") }
-                            val link = makeAbsoluteUrl(href)
-                            if (!link.isNullOrBlank()) embedUrls.add(link)
-                        }
+
+            // 3. نفس منطق الإضافة الأخرى لاستدعاء UniversalExtractor بالتوازي
+            val candidates = rawCandidates.toList()
+            val semaphore = Semaphore(8)
+
+            suspend fun prepareAndSendParallel(linkRaw: String, serverName: String?): Boolean {
+                var targetUrl = linkRaw
+                var linkEmitted = false
+
+                val interceptedCallback: (ExtractorLink) -> Unit = { l ->
+                    linkEmitted = true
+                    callback(l)
+                }
+
+                try {
+                    UniversalExtractor.extract(
+                        url = targetUrl,
+                        referer = refererUrl,
+                        subtitleCallback = subtitleCallback,
+                        callback = interceptedCallback,
+                        serverName = serverName
+                    )
+                } catch (e: Exception) {}
+
+                if (!linkEmitted) {
+                    val finalUrl = try {
+                        app.get(
+                            targetUrl,
+                            headers = mapOf("Referer" to refererUrl, "User-Agent" to ua),
+                            timeout = 8,
+                            allowRedirects = true
+                        ).url
+                    } catch (e: Exception) { targetUrl }
+
+                    if (finalUrl != targetUrl) {
+                        try {
+                            UniversalExtractor.extract(
+                                url = finalUrl,
+                                referer = refererUrl,
+                                subtitleCallback = subtitleCallback,
+                                callback = interceptedCallback,
+                                serverName = serverName
+                            )
+                        } catch (e: Exception) {}
+                        targetUrl = finalUrl
                     }
                 }
-            }
-        } catch (e: Exception) {
-            Log.w(logTag, "loadLinks -> download page failed: ${e.message}")
-        }
 
-        if (embedUrls.isEmpty()) {
-            Log.e(logTag, "loadLinks -> no embed urls found on $watchUrl")
-            return@coroutineScope false
-        }
-        val extractSem = Semaphore(4)
-        val results = embedUrls.toList().map { embedUrl ->
-            async {
-                extractSem.withPermit {
+                if (!linkEmitted) {
                     try {
-                        resolveEmbedUrl(
-                            embedUrl = embedUrl,
-                            watchUrl = finalWatchUrl,
-                            userAgent = userAgent,
-                            sessionCookies = sessionCookies,
-                            subtitleCallback = subtitleCallback,
-                            callback = callback
-                        )
-                    } catch (e: Exception) {
-                        Log.w(logTag, "resolveEmbedUrl failed ($embedUrl): ${e.message}")
-                        false
+                        loadExtractor(targetUrl, refererUrl, subtitleCallback, interceptedCallback)
+                    } catch (e: Exception) {}
+                }
+
+                if (!linkEmitted) {
+                    try {
+                        extractDirect(targetUrl, refererUrl, interceptedCallback)
+                    } catch (e: Exception) {}
+                }
+
+                return linkEmitted
+            }
+
+            val results = candidates.map { pair ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        prepareAndSendParallel(pair.first, pair.second)
                     }
                 }
-            }
-        }.awaitAll()
+            }.awaitAll()
 
-        return@coroutineScope results.any { it }
+            results.any { it }
+        } catch (e: Exception) {
+            Log.e(logTag, "loadLinks error: ${e.message}")
+            false
+        }
     }
 
+    private suspend fun extractDirect(
+        pageUrl: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit,
+        preloaded: String? = null
+    ): Boolean {
+        val requestHeaders = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Referer" to referer,
+            "Origin" to originOf(referer)
+        )
+
+        val html = preloaded
+            ?: runCatching { app.get(pageUrl, headers = requestHeaders).text }.getOrNull()
+            ?: return false
+
+        val nestedIframes = Regex("""<iframe[^>]+src=["']([^"']+)["']""").findAll(html)
+            .map { it.groupValues[1] }
+            .filter { it.startsWith("http") && !it.contains("google") && !it.contains("cdn-cgi") }
+            .toList()
+
+        for (innerUrl in nestedIframes) {
+            if (loadExtractor(innerUrl, referer, {}, callback)) return true
+        }
+
+        val links = STREAM_REGEX.findAll(html)
+            .map { it.groupValues[1].replace("\\/", "/") }
+            .filter { it.startsWith("http") }
+            .distinct()
+            .toList()
+
+        links.forEach { link ->
+            val isM3u8 = link.contains(".m3u8")
+            val host = getDomain(pageUrl)
+            callback(
+                newExtractorLink(
+                    source = host,
+                    name = "$host " + if (isM3u8) "HLS" else "MP4",
+                    url = link,
+                    type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = referer
+                    this.quality = getQualityFromName(link)
+                    this.headers = mapOf(
+                        "Referer" to referer,
+                        "Origin" to originOf(referer),
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    )
+                }
+            )
+        }
+        return links.isNotEmpty()
+    }
+
+    private fun getDomain(url: String): String =
+        Regex("""https?://(?:www\.)?([^/]+)""").find(url)?.groupValues?.get(1) ?: name
+
+    private fun originOf(url: String): String =
+        Regex("^(https?://[^/]+)").find(url)?.value ?: url
     private fun isCanaryServer(name: String?, rank: Int?, url: String?): Boolean {
         if (rank != null && rank >= 900000) return true
         val n = (name ?: "").lowercase()
