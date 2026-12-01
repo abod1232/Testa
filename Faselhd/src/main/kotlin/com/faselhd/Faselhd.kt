@@ -75,6 +75,7 @@ import java.net.URL
 import java.io.InputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutineclass Settings : BottomSheetDialogFragment() {
+class Settings : BottomSheetDialogFragment() {
 
     private fun dp(dp: Int): Int = (dp * resources.displayMetrics.density + 0.5f).toInt()
     private class PathDrawable(
