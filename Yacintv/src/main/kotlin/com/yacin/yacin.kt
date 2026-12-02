@@ -79,7 +79,7 @@ class YacineTVPlugin : Plugin() {
         registerMainAPI(YacineTVProvider())
         openSettings = { activityContext ->
             (activityContext as? AppCompatActivity)?.let { activity ->
-                YacineSettings().show(activity.supportFragmentManager, "YacineSettings")
+                Settings().show(activity.supportFragmentManager, "YacineSettings")
             }
         }
     }
