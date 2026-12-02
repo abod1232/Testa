@@ -194,8 +194,6 @@ class Shahid4u : MainAPI() {
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val base = mainUrl.trimEnd('/')
         val spec = request.data.trim().trimStart('/')
-
-        // الصفحة الرئيسية (أبرز العروض في السلايدر + أحدث الإضافات مع التمرير)
         if (spec.isEmpty()) {
             val pageUrl = if (page <= 1) "$base/" else "$base/?page=$page"
             val document = httpGet(pageUrl, referer = mainUrl)
@@ -216,8 +214,6 @@ class Shahid4u : MainAPI() {
 
             return newHomePageResponse(request.name, items, hasNext)
         }
-
-        // أقسام الفئات (افلام اجنبي، افلام عربي، مسلسلات اجنبي...) مع دعم ?page=2, ?page=3
         val categoryUrl = when {
             page <= 1 -> "$base/$spec"
             spec.contains("?") -> "$base/$spec&page=$page"
