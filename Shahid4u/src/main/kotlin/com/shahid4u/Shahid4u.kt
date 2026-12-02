@@ -35,19 +35,23 @@ class Shahid4u : MainAPI() {
     private val cloudflareKiller by lazy { CloudflareKiller() }
     private val cfInterceptor: Interceptor get() = cloudflareKiller
 
-    
     companion object {
         private const val TRANSPARENT_PNG_DATA_URI =
             "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
-        private val BG_URL_REGEX = Regex("""url\(\s*['"]?([^'")\s]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+        private val BG_URL_REGEX =
+            Regex("""url\(\s*['"]?([^'")\s]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
         private val STREAM_REGEX =
             Regex("""["'](https?:\\?/\\?/[^"'\s]+?\.(?:m3u8|mp4|mkv|mpd)[^"'\s]*)["']""")
     }
 
     private fun encodeUri(url: String): String {
         return try {
-            url.toCharArray().joinToString("") { char ->
-                if (char.code <= 127) char.toString() else URLEncoder.encode(char.toString(), "UTF-8")
+            url.trim().toCharArray().joinToString("") { char ->
+                when {
+                    char == ' ' -> "%20"
+                    char.code <= 127 -> char.toString()
+                    else -> URLEncoder.encode(char.toString(), "UTF-8")
+                }
             }
         } catch (e: Exception) {
             mainUrl
@@ -57,15 +61,14 @@ class Shahid4u : MainAPI() {
     private fun buildBrowserHeaders(referer: String? = null): Map<String, String> {
         val safeRef = encodeUri(referer ?: mainUrl)
         return mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
             "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-            "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8",
+            "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
             "Referer" to safeRef,
-            "Connection" to "keep-alive",
             "Upgrade-Insecure-Requests" to "1",
-            "Sec-Fetch-Site" to "same-origin",
-            "Sec-Fetch-Mode" to "navigate",
-            "Sec-Fetch-Dest" to "document"
+            "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+            "sec-ch-ua-mobile" to "?1",
+            "sec-ch-ua-platform" to "\"Android\""
         )
     }
 
@@ -93,18 +96,19 @@ class Shahid4u : MainAPI() {
     }
 
     private suspend fun httpGet(url: String, referer: String? = null): Document {
-        val headers = buildMergedHeaders(url, referer)
+        val encodedUrl = encodeUri(url)
+        val headers = buildMergedHeaders(encodedUrl, referer)
         val safeRef = encodeUri(referer ?: mainUrl)
 
         val response = app.get(
-            url,
+            encodedUrl,
             referer = safeRef,
             headers = headers,
             interceptor = cfInterceptor
         )
 
         try {
-            val requestedHost = URI(encodeUri(url)).host
+            val requestedHost = URI(encodedUrl).host
             val finalUri = URI(encodeUri(response.url))
             val mainHost = URI(mainUrl).host
 
@@ -227,27 +231,58 @@ class Shahid4u : MainAPI() {
         val document = httpGet(url)
         val headers = buildBrowserHeaders()
 
+        var ldTitle: String? = null
+        var ldDesc: String? = null
+        var ldImage: String? = null
+        var ldSeriesName: String? = null
+
+        document.select("script[type=application/ld+json]").forEach { script ->
+            val rawJson = script.data().trim()
+            if (rawJson.startsWith("{")) {
+                runCatching {
+                    val obj = JSONObject(rawJson)
+                    val type = obj.optString("@type")
+                    if (type == "Movie" || type == "TVEpisode" || type == "TVSeries") {
+                        ldTitle = obj.optString("name").takeIf { it.isNotBlank() } ?: ldTitle
+                        ldDesc = obj.optString("description").takeIf { it.isNotBlank() } ?: ldDesc
+                        ldImage = obj.optString("image").takeIf { it.isNotBlank() } ?: ldImage
+                        ldSeriesName = obj.optJSONObject("partOfSeries")
+                            ?.optString("name")?.takeIf { it.isNotBlank() } ?: ldSeriesName
+                    }
+                }
+            }
+        }
+
         val rawTitle = document.selectFirst(".info-side h1.title, h1.title, h1")?.text()?.trim()
             ?.takeIf { it.isNotEmpty() }
+            ?: ldTitle
+            ?: document.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
             ?: document.title().substringBefore(" - شاهد فور يو").trim().ifEmpty { "غير متوفر" }
 
         val poster = extractPosterFromElement(document.selectFirst(".poster-side .poster"))
             ?: document.selectFirst(".poster-side img")?.attr("src")?.let(::makeAbsoluteUrl)
-            ?: document.selectFirst("meta[property='og:image']")?.attr("content")?.let(::makeAbsoluteUrl)
+            ?: document.selectFirst("meta[property=og:image]")?.attr("content")?.let(::makeAbsoluteUrl)
+            ?: ldImage?.let(::makeAbsoluteUrl)
 
         val plot = document.selectFirst(".info-side .description, div.description")?.text()?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: ldDesc
+            ?: document.selectFirst("meta[property=og:description]")?.attr("content")?.trim()
+            ?: document.selectFirst("meta[name=description]")?.attr("content")?.trim()
 
-        val year = document.selectFirst(".info-side a[href*='/release-year/']")?.text()?.trim()
-            ?.toIntOrNull()
+        val yearText = document.selectFirst("a[href*='/release-year/']")?.text()?.trim()
+            ?: document.selectFirst("a[href*='/release-year/']")?.attr("href")?.substringAfter("/release-year/")
+        val year = yearText?.let { Regex("""\b(19\d{2}|20\d{2})\b""").find(it)?.value?.toIntOrNull() }
+            ?: Regex("""\b(19\d{2}|20\d{2})\b""").find(rawTitle)?.value?.toIntOrNull()
 
         val tags = linkedSetOf<String>().apply {
-            document.select(".info-side a[href*='/genre/']").forEach { a ->
+            document.select("a[href*='/genre/']").forEach { a ->
                 a.text().trim().takeIf { it.isNotEmpty() }?.let(::add)
             }
             document.select(".info-side a[href*='/category/']").forEach { a ->
                 a.text().trim().takeIf { it.isNotEmpty() }?.let(::add)
             }
-            document.select(".info-side .qualities a").forEach { a ->
+            document.select(".qualities a").forEach { a ->
                 a.text().trim().takeIf { it.isNotEmpty() }?.let(::add)
             }
         }.toList()
@@ -323,7 +358,8 @@ class Shahid4u : MainAPI() {
 
             episodes.addAll(perSeason.flatten())
         } else if (currentInlineEpisodes.isNotEmpty()) {
-            val activeSeasonNum = Regex("""الموسم\s*(\d+)""").find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            val activeSeasonNum =
+                Regex("""الموسم\s*(\d+)""").find(rawTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 1
             episodes.addAll(parseEpisodesFromDoc(document, activeSeasonNum))
         }
 
@@ -339,6 +375,7 @@ class Shahid4u : MainAPI() {
         if (isSeriesPage) {
             val seriesTitle = document.selectFirst("nav.bc a[href*='/series/']")?.text()?.trim()
                 ?.takeIf { it.isNotEmpty() }
+                ?: ldSeriesName
                 ?: rawTitle
 
             newTvSeriesLoadResponse(seriesTitle, url, TvType.TvSeries, sortedEpisodes) {
@@ -389,12 +426,16 @@ class Shahid4u : MainAPI() {
                 .replace("/season/", "/watch/")
             val watchUrl = encodeUri(makeAbsoluteUrl(rawWatchUrl) ?: rawWatchUrl)
 
-            val ua = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+            val ua =
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
             val watchHeaders = mapOf(
                 "User-Agent" to ua,
                 "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
-                "Upgrade-Insecure-Requests" to "1"
+                "Upgrade-Insecure-Requests" to "1",
+                "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+                "sec-ch-ua-mobile" to "?1",
+                "sec-ch-ua-platform" to "\"Android\""
             )
 
             val allSeenLinks = Collections.synchronizedSet(mutableSetOf<String>())
@@ -415,10 +456,13 @@ class Shahid4u : MainAPI() {
             val html = watchResp.text
             val doc = watchResp.document
 
-            val csrfToken = Regex("""csrfToken\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)?.trim()
+            val csrfToken = Regex("""csrfToken\s*=\s*["']([^"']+)["']""")
+                .find(html)?.groupValues?.get(1)?.trim()
                 ?: doc.selectFirst("meta[name=csrf-token]")?.attr("content")?.trim().orEmpty()
-            val watchKey = Regex("""watchResolveKey\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)?.trim().orEmpty()
-            val resolvePath = Regex("""resolveUrl\s*=\s*["']([^"']+)["']""").find(html)?.groupValues?.get(1)?.replace("\\/", "/")?.trim()
+            val watchKey = Regex("""watchResolveKey\s*=\s*["']([^"']+)["']""")
+                .find(html)?.groupValues?.get(1)?.trim().orEmpty()
+            val resolvePath = Regex("""resolveUrl\s*=\s*["']([^"']+)["']""")
+                .find(html)?.groupValues?.get(1)?.replace("\\/", "/")?.trim()
                 ?: "/watch/resolve"
             val resolveEndpoint = makeAbsoluteUrl(resolvePath) ?: "${mainUrl.trimEnd('/')}/watch/resolve"
 
@@ -449,7 +493,10 @@ class Shahid4u : MainAPI() {
                     "Referer" to refererUrl,
                     "Sec-Fetch-Site" to "same-origin",
                     "Sec-Fetch-Mode" to "cors",
-                    "Sec-Fetch-Dest" to "empty"
+                    "Sec-Fetch-Dest" to "empty",
+                    "sec-ch-ua" to "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+                    "sec-ch-ua-mobile" to "?1",
+                    "sec-ch-ua-platform" to "\"Android\""
                 )
 
                 val semResolve = Semaphore(4)
