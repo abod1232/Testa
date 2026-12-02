@@ -336,7 +336,7 @@ class Shahid4u : MainAPI() {
             url.contains("/season/") ||
             url.contains("/episode/")
 
-        return if (isSeriesPage) {
+        if (isSeriesPage) {
             val seriesTitle = document.selectFirst("nav.bc a[href*='/series/']")?.text()?.trim()
                 ?.takeIf { it.isNotEmpty() }
                 ?: rawTitle
