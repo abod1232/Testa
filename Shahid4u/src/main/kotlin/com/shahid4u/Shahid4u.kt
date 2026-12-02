@@ -22,7 +22,7 @@ import java.util.Collections
 
 class Shahid4u : MainAPI() {
     override var mainUrl = "https://shahheed4u.co/"
-    override var name = "Shahid4u1"
+    override var name = "Shahid4u"
     override val hasMainPage = true
     override var lang = "ar"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
