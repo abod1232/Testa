@@ -140,12 +140,29 @@ class Shahid4u : MainAPI() {
         return makeAbsoluteUrl(imgSrc)
     }
 
-    private fun parseCard(element: Element): SearchResponse? {
-        val linkElement = element.selectFirst("a.show-card, a.show.card, a.glide_post, a") ?: return null
-        val href = linkElement.attr("href").ifBlank { linkElement.absUrl("href") }
-        if (href.isBlank()) return null
+    
+    override val mainPage = mainPageOf(
+        "" to "أبرز العروض",
+        "category/افلام-اجنبي" to "أفلام أجنبي",
+        "category/افلام-عربي" to "أفلام عربي"
+        
+    )
 
-        val title = element.selectFirst("p.title")?.text()?.trim()
+    private fun parseCard(element: Element): SearchResponse? {
+        if (isHiddenOrTrapElement(element)) return null
+        val linkElement = if (element.tagName() == "a") {
+            element
+        } else {
+            element.selectFirst("a.show-card, a.show.card, a.glide_post, a")
+        } ?: return null
+
+        if (isHiddenOrTrapElement(linkElement)) return null
+
+        val rawHref = linkElement.attr("href").ifBlank { linkElement.absUrl("href") }
+        val href = makeAbsoluteUrl(rawHref) ?: return null
+        if (href.isBlank() || href.contains("/m/")) return null
+
+        val title = element.selectFirst("p.title, h5.title, .title")?.text()?.trim()
             ?: element.selectFirst("div.card-content")?.text()?.trim()
             ?: element.selectFirst("h3")?.text()?.trim()
             ?: element.selectFirst("img[alt]")?.attr("alt")?.trim()
@@ -175,45 +192,52 @@ class Shahid4u : MainAPI() {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        if (request.data.isNotEmpty()) {
-            val categoryUrl = "${request.data}?page=$page"
-            val document = httpGet(categoryUrl, referer = mainUrl)
-            val items = document.select("div.shows-container.row div[class*=col-]").mapNotNull {
-                parseCard(it)
+        val base = mainUrl.trimEnd('/')
+        val spec = request.data.trim().trimStart('/')
+
+        // الصفحة الرئيسية (أبرز العروض في السلايدر + أحدث الإضافات مع التمرير)
+        if (spec.isEmpty()) {
+            val pageUrl = if (page <= 1) "$base/" else "$base/?page=$page"
+            val document = httpGet(pageUrl, referer = mainUrl)
+
+            val cards = if (page <= 1) {
+                document.select("div.glide li.glide__slide:not(.glide__slide--clone) a.show-card, div.glide li.glide__slide:not(.glide__slide--clone)")
+                    .ifEmpty { document.select(".shows-container a.show-card") }
+            } else {
+                document.select(".shows-container a.show-card, div.shows-container.row div[class*=col-]")
             }
-            val hasNext =
-                document.selectFirst("ul.pagination li.page-item.active + li.page-item a") != null
+
+            val items = cards.mapNotNull { parseCard(it) }.distinctBy { it.url }
+            val nextTarget = "page=${page + 1}"
+            val hasNext = items.isNotEmpty() && (
+                document.select("ul.pagination a.page-link[href]").any { it.attr("href").contains(nextTarget) } ||
+                    document.selectFirst("ul.pagination li.page-item:last-child:not(.disabled) a.page-link") != null
+                )
+
             return newHomePageResponse(request.name, items, hasNext)
         }
 
-        if (page > 1) return newHomePageResponse(emptyList())
-
-        val homePageList = mutableListOf<HomePageList>()
-        val document = httpGet(mainUrl, referer = mainUrl)
-
-        val sliderItems = document.select("div.glide li.glide__slide:not(.glide__slide--clone)")
-            .mapNotNull { parseCard(it) }
-        if (sliderItems.isNotEmpty()) {
-            homePageList.add(HomePageList("أبرز العروض", sliderItems))
+        // أقسام الفئات (افلام اجنبي، افلام عربي، مسلسلات اجنبي...) مع دعم ?page=2, ?page=3
+        val categoryUrl = when {
+            page <= 1 -> "$base/$spec"
+            spec.contains("?") -> "$base/$spec&page=$page"
+            else -> "$base/$spec?page=$page"
         }
 
-        val categories = listOf(
-            "مسلسلات أجنبي" to "${mainUrl}category/مسلسلات-اجنبي",
-        )
+        val document = httpGet(categoryUrl, referer = mainUrl)
+        val cards = document.select(".shows-container a.show-card, .shows-container a.show.card")
+            .ifEmpty { document.select("div.shows-container.row div[class*=col-]") }
 
-        for ((title, url) in categories) {
-            try {
-                val doc = httpGet(url, referer = mainUrl)
-                val items = doc.select("div.shows-container.row div[class*=col-]")
-                    .take(40)
-                    .mapNotNull { parseCard(it) }
-                if (items.isNotEmpty()) homePageList.add(HomePageList(title, items, true))
-            } catch (e: Exception) {
-                Log.e(logTag, "Failed to load category '$title': ${e.message}")
-            }
-        }
+        val items = cards.mapNotNull { parseCard(it) }.distinctBy { it.url }
 
-        return newHomePageResponse(homePageList)
+        val nextTarget = "page=${page + 1}"
+        val hasNext = items.isNotEmpty() && (
+            document.select("ul.pagination a.page-link[href]").any { it.attr("href").contains(nextTarget) } ||
+                document.selectFirst("ul.pagination li.page-item.active + li.page-item:not(.disabled) a") != null ||
+                document.selectFirst("ul.pagination li.page-item:last-child:not(.disabled) a.page-link") != null
+            )
+
+        return newHomePageResponse(request.name, items, hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
