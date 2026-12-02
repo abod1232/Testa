@@ -84,7 +84,7 @@ class LarozaTvProvider : MainAPI() {
         val tags = doc.select(".video-tags-wrap a").map { it.text().trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-
+            .take(5)
         val year = Regex("\\b(19|20)\\d{2}\\b")
             .find(title + " " + (plot ?: ""))
             ?.value?.toIntOrNull()
