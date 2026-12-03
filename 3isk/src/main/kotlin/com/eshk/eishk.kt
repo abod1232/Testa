@@ -83,12 +83,6 @@ class AnimeRift : MainAPI() {
 
     private fun generateSyntheticDeviceJson(): String {
         val deviceInfo = mapOf(
-            "model" to "M2006C3MG",
-            "brand" to "Redmi",
-            "manufacturer" to "Xiaomi",
-            "device" to "angelica",
-            "hardware" to "mt6765",
-            "product" to "angelica_global",
             "androidVersion" to "14",
             "sdkInt" to 34,
             "isPhysicalDevice" to true,
@@ -96,7 +90,6 @@ class AnimeRift : MainAPI() {
             "tags" to "release-keys",
             "type" to "user",
             "buildId" to DEVICE_OS_ID,
-            "fingerprint" to "Xiaomi/angelica/angelica:14/$DEVICE_OS_ID/unknown:user/release-keys",
             "host" to "android-build",
             "securityPatch" to "2024-02-05"
         )
