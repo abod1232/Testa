@@ -6,6 +6,6 @@ import android.content.Context
 @CloudstreamPlugin
 class AnimeRiftPlugin: Plugin() {
     override fun load(context: Context) {
-        registerMainAPI(Anime4up())
+        registerMainAPI(AnimeRift())
     }
 }
