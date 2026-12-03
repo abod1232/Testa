@@ -71,7 +71,6 @@ class AnimeRift : MainAPI() {
                 val text = file.readText()
                 if (text.isBlank()) return
                 val node = mapper.readTree(text)
-                // تجاهل الكاش إذا كان من نسخة v4 القديمة
                 if (node.get("apiVersion")?.asText() != API_VERSION) return
 
                 fid = node.get("fid")?.asText()?.ifBlank { null }
@@ -448,8 +447,6 @@ class AnimeRift : MainAPI() {
                 val hostId = src.get("_id")?.asText() ?: return@forEach
                 val serverName = src.get("server_name")?.asText() ?: "Server"
                 val subTitle = src.get("sub_title")?.asText() ?: ""
-
-                // السيرفرات من نوع realtime لا تملك مصفوفة qualities ولا تقبل إرسال حقل quality
                 val qualitiesNode = src.get("qualities")
                 val qualitiesList = if (qualitiesNode != null && qualitiesNode.isArray && qualitiesNode.size() > 0) {
                     qualitiesNode.mapNotNull { it.asText()?.ifBlank { null } }
