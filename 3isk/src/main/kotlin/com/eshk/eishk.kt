@@ -40,9 +40,7 @@ class AnimeRift : MainAPI() {
         private var deviceId: String? = null
         private var syntheticDeviceInfoJson: String? = null
         private var isRegistered: Boolean = false
-        private var lastRequestAt: Long = 0L
 
-        private val paceMutex = Mutex()
         private val initMutex = Mutex()
         private val mapper = ObjectMapper()
 
@@ -143,15 +141,6 @@ class AnimeRift : MainAPI() {
         scopeFor(url)?.let { put("x-scope", it) }
     }
 
-    private suspend fun paceRequest() {
-        paceMutex.withLock {
-            val now = System.currentTimeMillis()
-            val wait = (lastRequestAt + 1200L) - now
-            if (wait > 0) delay(wait)
-            lastRequestAt = System.currentTimeMillis()
-        }
-    }
-
     private suspend fun ensureInitialized() {
         if (isRegistered && !fid.isNullOrEmpty() && !deviceId.isNullOrEmpty()) return
 
@@ -187,7 +176,6 @@ class AnimeRift : MainAPI() {
         )
 
         return try {
-            paceRequest()
             val response = withContext(Dispatchers.IO) {
                 app.post(url, headers = buildHeaders(url), json = payload)
             }
@@ -210,7 +198,6 @@ class AnimeRift : MainAPI() {
         isRetry: Boolean = false
     ): JsonNode {
         ensureInitialized()
-        paceRequest()
 
         val headers = buildHeaders(url)
         val response = withContext(Dispatchers.IO) {
@@ -225,13 +212,13 @@ class AnimeRift : MainAPI() {
         val rawBody = response.text
 
         if (statusCode == 429 && !isRetry) {
-            val retryAfterSec = response.headers["Retry-After"]?.trim()?.toLongOrNull() ?: 5L
-            delay((retryAfterSec * 1000L).coerceIn(2000L, 30000L))
+            val retryAfterSec = response.headers["Retry-After"]?.trim()?.toLongOrNull() ?: 2L
+            delay((retryAfterSec * 1000L).coerceIn(1500L, 15000L))
             return apiCall(url, method, body, isRetry = true)
         }
 
         if (statusCode == 403 && rawBody.contains("ACCESS_DENIED")) {
-            throw Exception("HTTP 403 ACCESS_DENIED: تم حظر الطلب مؤقتاً من البوابة")
+            throw Exception("HTTP 403 ACCESS_DENIED: $rawBody")
         }
 
         if ((statusCode == 403 || statusCode == 401) && !isRetry) {
@@ -440,12 +427,11 @@ class AnimeRift : MainAPI() {
                 val hostId = src.get("_id")?.asText() ?: return@forEach
                 val serverName = src.get("server_name")?.asText() ?: "Server"
                 val subTitle = src.get("sub_title")?.asText() ?: ""
+
+                // جلب كل الجودات مثل الكود القديم، مع تركها فارغة لسيرفرات realtime
                 val qualitiesNode = src.get("qualities")
                 val qualitiesList = if (qualitiesNode != null && qualitiesNode.isArray && qualitiesNode.size() > 0) {
-                    qualitiesNode.mapNotNull { it.asText()?.ifBlank { null } }
-                        .sortedByDescending { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
-                        .take(2)
-                        .ifEmpty { listOf("") }
+                    qualitiesNode.mapNotNull { it.asText()?.ifBlank { null } }.ifEmpty { listOf("") }
                 } else {
                     listOf("")
                 }
