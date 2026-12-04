@@ -463,7 +463,7 @@ class YacineTVProvider : MainAPI() {
                     if (config.state == "UPDATE") {
                         val newDomain = config.entries?.get("defaults")
                         if (!newDomain.isNullOrEmpty()) {
-                            val updatedUrl = "https://$newDomain/api"
+                            val updatedUrl = "http://$newDomain/api"
                             saveApiUrl(updatedUrl)
                             return@withContext updatedUrl
                         }
