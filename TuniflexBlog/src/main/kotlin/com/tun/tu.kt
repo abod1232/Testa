@@ -280,8 +280,6 @@ class tunProvider : MainAPI() {
             if (!token.isNullOrBlank() && !ts.isNullOrBlank()) {
                 val proxyUrl = "$workerUrl/play?t=${encodeUrl(token)}&ts=$ts"
                 val directUrl = "$proxyUrl&direct=1"
-
-                // المسار المباشر (بدون Referer كما في كود الموقع)
                 callback.invoke(
                     newExtractorLink(
                         source = this.name,
@@ -292,8 +290,6 @@ class tunProvider : MainAPI() {
                         quality = getQualityFromName("720p")
                     }
                 )
-
-                // مسار البروكسي (احتياطي)
                 callback.invoke(
                     newExtractorLink(
                         source = this.name,
