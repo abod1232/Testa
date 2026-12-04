@@ -321,7 +321,7 @@ class YacineTVProvider : MainAPI() {
         private const val FB_CERT = "E404353443FB03A54702D53E2C7563D791D92559"
 
         private const val PREF_SAVED_DOMAIN_KEY = "YACINE_SAVED_DOMAIN_URL"
-        @Volatile private var cachedUrl: String = "http://def90.ycnapi.com/api"
+        @Volatile private var cachedUrl: String = "https://def90.ycnapi.com/api"
         @Volatile private var cachedEtag: String? = null
         @Volatile private var cachedFid: String? = null
         @Volatile private var cachedToken: String? = null
@@ -463,7 +463,7 @@ class YacineTVProvider : MainAPI() {
                     if (config.state == "UPDATE") {
                         val newDomain = config.entries?.get("defaults")
                         if (!newDomain.isNullOrEmpty()) {
-                            val updatedUrl = "http://$newDomain/api"
+                            val updatedUrl = "https://$newDomain/api"
                             saveApiUrl(updatedUrl)
                             return@withContext updatedUrl
                         }
@@ -712,7 +712,6 @@ class YacineTVProvider : MainAPI() {
         }
         true
     }
-
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class FirebaseInstallationResponse(
         @JsonProperty("authToken") val authToken: AuthToken? = null
