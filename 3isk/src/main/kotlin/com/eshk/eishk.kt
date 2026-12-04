@@ -33,7 +33,7 @@ class AnimeRift : MainAPI() {
         private const val APP_VERSION = "3.16.1"
         private const val CLIENT_UA = "Dart/3.13 (dart:io)"
         private const val INSTALL_SOURCE = "IS_INSTALLED_FROM_OTHER_SOURCE"
-        private const val DEVICE_OS_ID = "UQ1A.240205.004"
+        private const val DEVICE_OS_ID = "U05.004"
         private const val BASE_URL = "https://gateway.kindlewick.xyz/api/v5"
 
         private var fid: String? = null
