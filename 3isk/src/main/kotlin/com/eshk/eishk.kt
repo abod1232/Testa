@@ -134,7 +134,7 @@ class AnimeRift : MainAPI() {
         put("x-platform", "Mobile")
         put("x-device-language", "ar")
         put("x-installation-source", INSTALL_SOURCE)
-        
+        put("x-device-release-version", APP_VERSION)
         put("x-device-os-id", DEVICE_OS_ID)
         put("x-device-timezone", generateDeviceTimezone())
         put("x-firebase-app-check", "null")
@@ -175,7 +175,7 @@ class AnimeRift : MainAPI() {
         val url = "$BASE_URL/auth/register/device?restore_session=1"
         val payload = mapOf(
             "deviceId" to deviceId,
-            
+            "current_app_version" to APP_VERSION,
             "device_os" to "android",
             "device_environment" to "production",
             "device_info" to (syntheticDeviceInfoJson ?: generateSyntheticDeviceJson()),
