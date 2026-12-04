@@ -427,8 +427,6 @@ class AnimeRift : MainAPI() {
                 val hostId = src.get("_id")?.asText() ?: return@forEach
                 val serverName = src.get("server_name")?.asText() ?: "Server"
                 val subTitle = src.get("sub_title")?.asText() ?: ""
-
-                // جلب كل الجودات مثل الكود القديم، مع تركها فارغة لسيرفرات realtime
                 val qualitiesNode = src.get("qualities")
                 val qualitiesList = if (qualitiesNode != null && qualitiesNode.isArray && qualitiesNode.size() > 0) {
                     qualitiesNode.mapNotNull { it.asText()?.ifBlank { null } }.ifEmpty { listOf("") }
