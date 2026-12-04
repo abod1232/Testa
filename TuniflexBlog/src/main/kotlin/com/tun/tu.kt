@@ -266,6 +266,49 @@ class tunProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        if (data.startsWith("tfworker:")) {
+            val workerUrl = data.removePrefix("tfworker:").trimEnd('/')
+            val workerHeaders = mapOf(
+                "Origin" to "https://tunflixmovie.blogspot.com",
+                "Referer" to "https://tunflixmovie.blogspot.com/",
+                "Cache-Control" to "no-store"
+            )
+            val tokenJson = app.get("$workerUrl/token", headers = workerHeaders).text
+            val token = Regex(""""token"\s*:\s*"([^"]+)"""").find(tokenJson)?.groupValues?.get(1)
+            val ts = Regex(""""ts"\s*:\s*"?([^",}]+)"?""").find(tokenJson)?.groupValues?.get(1)?.trim()
+
+            if (!token.isNullOrBlank() && !ts.isNullOrBlank()) {
+                val proxyUrl = "$workerUrl/play?t=${encodeUrl(token)}&ts=$ts"
+                val directUrl = "$proxyUrl&direct=1"
+
+                // المسار المباشر (بدون Referer كما في كود الموقع)
+                callback.invoke(
+                    newExtractorLink(
+                        source = this.name,
+                        name = "${this.name} - Direct",
+                        url = directUrl,
+                    ) {
+                        referer = ""
+                        quality = getQualityFromName("720p")
+                    }
+                )
+
+                // مسار البروكسي (احتياطي)
+                callback.invoke(
+                    newExtractorLink(
+                        source = this.name,
+                        name = "${this.name} - Proxy",
+                        url = proxyUrl,
+                    ) {
+                        referer = "https://tunflixmovie.blogspot.com/"
+                        quality = getQualityFromName("720p")
+                    }
+                )
+                return true
+            }
+            return false
+        }
+
         if (data.contains("wixstatic.com")) {
             var cleanBaseUrl = data
             val regex = "/(1080p|720p|480p|360p)/mp4/file\\.mp4\\??.*".toRegex()
