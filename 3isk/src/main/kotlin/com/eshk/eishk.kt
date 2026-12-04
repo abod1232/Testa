@@ -86,7 +86,12 @@ class AnimeRift : MainAPI() {
             "androidVersion" to "14",
             "sdkInt" to 34,
             "isPhysicalDevice" to true,
-            "supportedAbis" to listOf("arm64-v8a", "armeabi-v7a")
+            "supportedAbis" to listOf("arm64-v8a", "armeabi-v7a"),
+            "tags" to "release-keys",
+            "type" to "user",
+            "buildId" to DEVICE_OS_ID,
+            "host" to "android-build",
+            "securityPatch" to "2024-02-05"
         )
         return mapper.writeValueAsString(deviceInfo)
     }
