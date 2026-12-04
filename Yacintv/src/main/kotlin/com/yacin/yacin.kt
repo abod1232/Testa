@@ -322,7 +322,7 @@ class YacineTVProvider : MainAPI() {
         private const val FB_CERT = "E404353443FB03A54702D53E2C7563D791D92559"
 
         private const val PREF_SAVED_DOMAIN_KEY = "YACINE_SAVED_DOMAIN_URL"
-        @Volatile private var cachedUrl: String = "https://def11.ycnapi.com/api"
+        @Volatile private var cachedUrl: String = "https://def90.ycnapi.com/api"
         @Volatile private var cachedEtag: String? = null
         @Volatile private var cachedFid: String? = null
         @Volatile private var cachedToken: String? = null
