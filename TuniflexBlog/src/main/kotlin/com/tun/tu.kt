@@ -139,8 +139,6 @@ class tunProvider : MainAPI() {
         if (targetPlayerUrl.startsWith("/")) {
             targetPlayerUrl = mainUrl + targetPlayerUrl
         }
-
-        // استبدال الدومين القديم بالدومين الجديد كما يفعل كود JS في الموقع
         targetPlayerUrl = targetPlayerUrl
             .replace("playertunflix.blogspot.com", "tunflixmovie.blogspot.com")
             .replace("tunfliix.blogspot.com", "tunflixmovie.blogspot.com")
