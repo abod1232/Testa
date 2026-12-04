@@ -229,8 +229,6 @@ class tunProvider : MainAPI() {
         val title = doc.selectFirst("h1.entry-title")?.text()?.trim() ?: doc.title()
         val poster = doc.selectFirst("meta[property=\"og:image\"]")?.attr("content")
         val plot = extractPlot(doc)
-
-        // التحقق هل العمل جزء من سلسلة مواسم في allSeriesData
         val seriesSeasons = extractSeriesSeasons(fullHtml, url)
         val isSeriesCollection = seriesSeasons != null && (
                 isSeriesTitle(title) ||
@@ -280,8 +278,6 @@ class tunProvider : MainAPI() {
         }
 
         val (playerDoc, htmlContent) = fetchPlayerHtml(doc, url) ?: return null
-
-        // 1) النظام القديم (episodesData / data-embed-url / wixstatic)
         val episodesList = parseEpisodesFlexible(htmlContent)
         val isSeries = isSeriesTitle(title) || episodesList.size > 1
 
@@ -307,8 +303,6 @@ class tunProvider : MainAPI() {
                 }
             }
         }
-
-        // 2) نظام Cloudflare Worker للأفلام الجديدة
         val workerMatch = Regex("""(?:const|let|var)\s+WORKER\s*=\s*["']([^"']+)["']""").find(htmlContent)
         if (workerMatch != null) {
             val workerUrl = workerMatch.groupValues[1].trim().trimEnd('/')
@@ -317,8 +311,6 @@ class tunProvider : MainAPI() {
                 this.plot = plot
             }
         }
-
-        // 3) رابط مباشر في وسم <video>
         val directVideoUrl = playerDoc.selectFirst("video")?.attr("src") ?: ""
         if (directVideoUrl.isNotEmpty()) {
             return newMovieLoadResponse(title, url, TvType.Movie, directVideoUrl) {
@@ -438,8 +430,6 @@ class tunProvider : MainAPI() {
             if (!cleanBaseUrl.endsWith("/")) {
                 cleanBaseUrl += "/"
             }
-
-            // فحص الجودات بالتوازي مثل الموقع وإضافة الشغال منها فقط
             val qualities = listOf("1080p", "720p", "480p", "360p")
             val availableLinks = coroutineScope {
                 qualities.map { q ->
@@ -470,7 +460,6 @@ class tunProvider : MainAPI() {
                     )
                 }
             } else {
-                // خيار احتياطي: إرجاع الرابط الأصلي الموجود في الحلقة
                 val q = Regex("""/(1080p|720p|480p|360p)/""").find(data)?.groupValues?.get(1) ?: "720p"
                 callback.invoke(
                     newExtractorLink(
