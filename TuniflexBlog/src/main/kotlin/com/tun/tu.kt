@@ -139,6 +139,8 @@ class tunProvider : MainAPI() {
         if (targetPlayerUrl.startsWith("/")) {
             targetPlayerUrl = mainUrl + targetPlayerUrl
         }
+
+        // تحديث الدومين القديم إلى الجديد
         targetPlayerUrl = targetPlayerUrl
             .replace("playertunflix.blogspot.com", "tunflixmovie.blogspot.com")
             .replace("tunfliix.blogspot.com", "tunflixmovie.blogspot.com")
@@ -149,9 +151,9 @@ class tunProvider : MainAPI() {
 
         val playerDoc = app.get(targetPlayerUrl).document
         val htmlContent = playerDoc.html()
-
         val poster = doc.selectFirst("meta[property=\"og:image\"]")?.attr("content")
 
+        // 1) النظام القديم (episodesData / data-embed-url / wixstatic)
         val episodesList = parseEpisodesFlexible(htmlContent)
         val isSeries = title.contains("مسلسل", ignoreCase = true) ||
                 title.contains("Season", ignoreCase = true) ||
@@ -185,6 +187,16 @@ class tunProvider : MainAPI() {
             }
         }
 
+        // 2) النظام الجديد (Cloudflare Worker: const WORKER = '...')
+        val workerMatch = Regex("""(?:const|let|var)\s+WORKER\s*=\s*["']([^"']+)["']""").find(htmlContent)
+        if (workerMatch != null) {
+            val workerUrl = workerMatch.groupValues[1].trim().trimEnd('/')
+            return newMovieLoadResponse(title, url, TvType.Movie, "tfworker:$workerUrl") {
+                this.posterUrl = poster
+            }
+        }
+
+        // 3) رابط مباشر في وسم <video>
         val directVideoUrl = playerDoc.selectFirst("video")?.attr("src") ?: ""
         if (directVideoUrl.isNotEmpty()) {
             return newMovieLoadResponse(title, url, TvType.Movie, directVideoUrl) {
