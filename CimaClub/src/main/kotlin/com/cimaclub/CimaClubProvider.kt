@@ -160,41 +160,33 @@ class CimaClub : MainAPI() {
         }
     }
 
-    
-override suspend fun loadLinks(
-    data: String,
-    isCasting: Boolean,
-    subtitleCallback: (SubtitleFile) -> Unit,
-    callback: (ExtractorLink) -> Unit
-): Boolean {
-    val tag = "CimaClub"
-
-    val response = app.get(
-        data,
-        headers = mapOf(
-            "Referer" to data
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val tag = "CimaClub"
+        val response = app.get(
+            data,
+            headers = mapOf("Referer" to data)
         )
-    )
-
-    val document = response.document
-
-    document.select("ul#watch li").forEach {
-        val embedUrl = it.attr("data-watch")
-        if (embedUrl.isNotBlank()) {
-            Log.d(tag, "Found Embed: $embedUrl")
-            loadExtractor(embedUrl, data, subtitleCallback, callback)
+        val document = response.document
+        document.select("ul#watch li").forEach {
+            val embedUrl = it.attr("data-watch")
+            if (embedUrl.isNotBlank()) {
+                Log.d(tag, "Found Embed: $embedUrl")
+                loadExtractor(embedUrl, data, subtitleCallback, callback)
+            }
         }
-    }
-
-    document.select(".ServersList.Download a").forEach {
-        val downloadUrl = it.attr("href")
-        if (downloadUrl.isNotBlank()) {
-            Log.d(tag, "Found Download Link: $downloadUrl")
-            loadExtractor(downloadUrl, data, subtitleCallback, callback)
+        document.select(".ServersList.Download a").forEach {
+            val downloadUrl = it.attr("href")
+            if (downloadUrl.isNotBlank()) {
+                Log.d(tag, "Found Download Link: $downloadUrl")
+                loadExtractor(downloadUrl, data, subtitleCallback, callback)
+            }
         }
+
+        return true
     }
-
-    return true
-}
-
 }
