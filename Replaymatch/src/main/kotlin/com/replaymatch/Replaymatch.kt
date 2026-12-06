@@ -46,18 +46,12 @@ class GetKooraProvider : MainAPI() {
             val finishedItems = todayElements.filter { isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val upcomingItems = todayElements.filter { !isLiveMatch(it) && !isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val allTodayItems = todayElements.mapNotNull { parseMatchElement(it) }
-
-            // 1. مباشر 🔴
             if (liveItems.isNotEmpty()) {
                 lists.add(HomePageList("مباشر 🔴", liveItems))
             }
-
-            // 2. انتهت 🔵
             if (finishedItems.isNotEmpty()) {
                 lists.add(HomePageList("انتهت 🔵", finishedItems))
             }
-
-            // 3. البقية
             if (upcomingItems.isNotEmpty()) {
                 lists.add(HomePageList("قادمة ⏳", upcomingItems))
             }
@@ -287,8 +281,6 @@ class GetKooraProvider : MainAPI() {
         return try {
             val response = app.get(url, referer = referer)
             val decodedHtml = decodeHexEscapes(response.text)
-
-            // فك تشفير AlbaPlayerControl('BASE64', ...) و atob('BASE64')
             val b64Regex = Regex(
                 """(?:AlbaPlayerControl|atob)\(\s*["']([A-Za-z0-9+/=]+)["']""",
                 RegexOption.IGNORE_CASE
@@ -303,8 +295,6 @@ class GetKooraProvider : MainAPI() {
 
             val searchContent = "$decodedHtml\n$decodedExtra"
             var found = false
-
-            // 1. البحث عن روابط m3u8 / mpd / mp4 مباشرة
             val streamRegex = Regex(
                 """https?://[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4)(?:\?[^\s"'<>\\]*)?""",
                 RegexOption.IGNORE_CASE
@@ -333,8 +323,6 @@ class GetKooraProvider : MainAPI() {
             }
 
             if (found) return true
-
-            // 2. متابعة أي iframe داخلي
             val doc = Jsoup.parse(decodedHtml, url)
             val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
                 val src = iframe.attr("data-litespeed-src")
@@ -364,8 +352,6 @@ class GetKooraProvider : MainAPI() {
                     found = true
                 }
             }
-
-            // 3. محاولة أخيرة عبر مستخرجات CloudStream الافتراضية
             if (!found) {
                 found = loadExtractor(url, referer, subtitleCallback, callback)
             }
