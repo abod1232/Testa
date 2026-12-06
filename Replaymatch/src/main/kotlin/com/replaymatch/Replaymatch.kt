@@ -46,12 +46,18 @@ class GetKooraProvider : MainAPI() {
             val finishedItems = todayElements.filter { isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val upcomingItems = todayElements.filter { !isLiveMatch(it) && !isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val allTodayItems = todayElements.mapNotNull { parseMatchElement(it) }
+
+            // 1. مباشر 🔴
             if (liveItems.isNotEmpty()) {
                 lists.add(HomePageList("مباشر 🔴", liveItems))
             }
+
+            // 2. انتهت 🔵
             if (finishedItems.isNotEmpty()) {
                 lists.add(HomePageList("انتهت 🔵", finishedItems))
             }
+
+            // 3. البقية
             if (upcomingItems.isNotEmpty()) {
                 lists.add(HomePageList("قادمة ⏳", upcomingItems))
             }
@@ -166,10 +172,7 @@ class GetKooraProvider : MainAPI() {
             ?: document.selectFirst("title")?.text()?.trim()
             ?: return null
 
-        val posterUrl = fixUrl(
-            document.selectFirst("meta[property=og:image]")?.attr("content")
-                ?: extractImageUrl(document.selectFirst(".TM1 .TM_Logo img"))
-        )
+        val posterUrl = extractMatchPageTeamPoster(document)
 
         val infoRows = document.select("table tr").mapNotNull { row ->
             val cells = row.select("th, td").map { it.text().trim() }.filter { it.isNotEmpty() }
@@ -188,6 +191,30 @@ class GetKooraProvider : MainAPI() {
             this.posterUrl = posterUrl
             this.plot = plot
         }
+    }
+
+    private fun extractMatchPageTeamPoster(document: Document): String {
+        // 1. استخراج شعار أحد الفريقين من خلفية CSS داخل div.backMatch
+        document.select("div.backMatch div.McTeam div.TmFlag, div.McTeam .TmFlag").forEach { flagEl ->
+            val style = flagEl.attr("style")
+            val bgMatch = Regex("""url\(['"]?(.*?)['"]?\)""").find(style)
+            val bgUrl = bgMatch?.groupValues?.get(1)?.trim().orEmpty()
+            if (bgUrl.isNotBlank() && !bgUrl.startsWith("data:image")) {
+                return fixUrl(bgUrl)
+            }
+            val dataBg = flagEl.attr("data-bg").ifBlank { flagEl.attr("data-src") }.trim()
+            if (dataBg.isNotBlank() && !dataBg.startsWith("data:image")) {
+                return fixUrl(dataBg)
+            }
+        }
+
+        // 2. احتياطياً: صورة <img> داخل بطاقة الفريق أو شعار الموقع
+        val imgFallback = extractImageUrl(
+            document.selectFirst(".McTeam img, .TM1 .TM_Logo img, .TM2 .TM_Logo img")
+        )
+        if (imgFallback.isNotBlank()) return imgFallback
+
+        return fixUrl(document.selectFirst("meta[property=og:image]")?.attr("content") ?: "")
     }
 
     override suspend fun loadLinks(
@@ -281,6 +308,7 @@ class GetKooraProvider : MainAPI() {
         return try {
             val response = app.get(url, referer = referer)
             val decodedHtml = decodeHexEscapes(response.text)
+
             val b64Regex = Regex(
                 """(?:AlbaPlayerControl|atob)\(\s*["']([A-Za-z0-9+/=]+)["']""",
                 RegexOption.IGNORE_CASE
@@ -295,6 +323,7 @@ class GetKooraProvider : MainAPI() {
 
             val searchContent = "$decodedHtml\n$decodedExtra"
             var found = false
+
             val streamRegex = Regex(
                 """https?://[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4)(?:\?[^\s"'<>\\]*)?""",
                 RegexOption.IGNORE_CASE
@@ -323,6 +352,7 @@ class GetKooraProvider : MainAPI() {
             }
 
             if (found) return true
+
             val doc = Jsoup.parse(decodedHtml, url)
             val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
                 val src = iframe.attr("data-litespeed-src")
@@ -352,6 +382,7 @@ class GetKooraProvider : MainAPI() {
                     found = true
                 }
             }
+
             if (!found) {
                 found = loadExtractor(url, referer, subtitleCallback, callback)
             }
