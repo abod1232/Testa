@@ -1,5 +1,6 @@
 package com.replaymatch
 
+import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -10,8 +11,10 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.util.concurrent.ConcurrentHashMap
 
 class GetKooraProvider : MainAPI() {
 
@@ -21,19 +24,81 @@ class GetKooraProvider : MainAPI() {
     override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Live)
 
-    override val mainPage = mainPageOf(
-        "$mainUrl/matches-today/" to "مباريات اليوم",
-        "$mainUrl/matches-yesterday/" to "مباريات الأمس",
-        "$mainUrl/matches-tomorrow/" to "مباريات الغد",
-    )
-
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse = coroutineScope {
         if (page > 1) {
-            return newHomePageResponse(request.name, emptyList(), hasNext = false)
+            return@coroutineScope newHomePageResponse(emptyList(), hasNext = false)
         }
-        val document = app.get(request.data).document
-        val items = parseMatches(document)
-        return newHomePageResponse(request.name, items, hasNext = false)
+
+        val todayDeferred = async { runCatching { app.get("$mainUrl/matches-today/").document }.getOrNull() }
+        val tomorrowDeferred = async { runCatching { app.get("$mainUrl/matches-tomorrow/").document }.getOrNull() }
+        val yesterdayDeferred = async { runCatching { app.get("$mainUrl/matches-yesterday/").document }.getOrNull() }
+
+        val todayDoc = todayDeferred.await()
+        val tomorrowDoc = tomorrowDeferred.await()
+        val yesterdayDoc = yesterdayDeferred.await()
+
+        val lists = mutableListOf<HomePageList>()
+
+        if (todayDoc != null) {
+            val todayElements = todayDoc.select("div.AY_Match")
+
+            val liveItems = todayElements.filter { isLiveMatch(it) }.mapNotNull { parseMatchElement(it) }
+            val finishedItems = todayElements.filter { isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
+            val upcomingItems = todayElements.filter { !isLiveMatch(it) && !isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
+            val allTodayItems = todayElements.mapNotNull { parseMatchElement(it) }
+
+            // 1. مباشر 🔴
+            if (liveItems.isNotEmpty()) {
+                lists.add(HomePageList("مباشر 🔴", liveItems))
+            }
+
+            // 2. انتهت 🔵
+            if (finishedItems.isNotEmpty()) {
+                lists.add(HomePageList("انتهت 🔵", finishedItems))
+            }
+
+            // 3. البقية
+            if (upcomingItems.isNotEmpty()) {
+                lists.add(HomePageList("قادمة ⏳", upcomingItems))
+            }
+
+            if (allTodayItems.isNotEmpty()) {
+                lists.add(HomePageList("مباريات اليوم", allTodayItems))
+            }
+        }
+
+        if (tomorrowDoc != null) {
+            val tomorrowItems = parseMatches(tomorrowDoc)
+            if (tomorrowItems.isNotEmpty()) {
+                lists.add(HomePageList("مباريات الغد", tomorrowItems))
+            }
+        }
+
+        if (yesterdayDoc != null) {
+            val yesterdayItems = parseMatches(yesterdayDoc)
+            if (yesterdayItems.isNotEmpty()) {
+                lists.add(HomePageList("مباريات الأمس", yesterdayItems))
+            }
+        }
+
+        newHomePageResponse(lists, hasNext = false)
+    }
+
+    private fun isFinishedMatch(el: Element): Boolean {
+        val classes = el.classNames().map { it.lowercase() }
+        val stat = el.selectFirst(".MT_Stat")?.text()?.trim().orEmpty()
+        return classes.any { it in setOf("finished", "ended", "done") } ||
+            stat.contains("انتهت") ||
+            stat.contains("إنتهت")
+    }
+
+    private fun isLiveMatch(el: Element): Boolean {
+        if (isFinishedMatch(el)) return false
+        val classes = el.classNames().map { it.lowercase() }
+        val stat = el.selectFirst(".MT_Stat")?.text()?.trim().orEmpty()
+        val liveKeywords = listOf("جارية", "مباشر", "الآن", "الشوط", "شوط", "استراحة", "بين الشوطين", "إضافي", "ترجيح")
+        return classes.any { it in setOf("live", "now", "started", "playing", "inplay") } ||
+            liveKeywords.any { stat.contains(it) }
     }
 
     private fun parseMatches(document: Document): List<SearchResponse> {
@@ -157,8 +222,8 @@ class GetKooraProvider : MainAPI() {
 
         if (candidatePlayers.isEmpty()) return@coroutineScope false
 
-        val visitedUrls = mutableSetOf<String>()
-        val emittedStreams = mutableSetOf<String>()
+        val visitedUrls = ConcurrentHashMap.newKeySet<String>()
+        val emittedStreams = ConcurrentHashMap.newKeySet<String>()
         var foundAny = false
 
         for (playerUrl in candidatePlayers) {
@@ -222,18 +287,35 @@ class GetKooraProvider : MainAPI() {
         return try {
             val response = app.get(url, referer = referer)
             val decodedHtml = decodeHexEscapes(response.text)
-            var found = false
-            val streamRegex = Regex(
-                """https?://[^\s"'<>\\]+?\.(?:m3u8|mpd)(?:\?[^\s"'<>\\]*)?""",
+
+            // فك تشفير AlbaPlayerControl('BASE64', ...) و atob('BASE64')
+            val b64Regex = Regex(
+                """(?:AlbaPlayerControl|atob)\(\s*["']([A-Za-z0-9+/=]+)["']""",
                 RegexOption.IGNORE_CASE
             )
-            streamRegex.findAll(decodedHtml).forEach { match ->
-                val streamUrl = match.value.replace("\\/", "/")
+            val decodedExtra = b64Regex.findAll(decodedHtml).mapNotNull { m ->
+                runCatching {
+                    Base64.decode(m.groupValues[1], Base64.DEFAULT)
+                        .toString(Charsets.UTF_8)
+                        .trim()
+                }.getOrNull()
+            }.joinToString("\n")
+
+            val searchContent = "$decodedHtml\n$decodedExtra"
+            var found = false
+
+            // 1. البحث عن روابط m3u8 / mpd / mp4 مباشرة
+            val streamRegex = Regex(
+                """https?://[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4)(?:\?[^\s"'<>\\]*)?""",
+                RegexOption.IGNORE_CASE
+            )
+            streamRegex.findAll(searchContent).forEach { match ->
+                val streamUrl = match.value.replace("\\/", "/").trim()
                 if (emittedStreams.add(streamUrl)) {
-                    val linkType = if (streamUrl.contains(".mpd", ignoreCase = true)) {
-                        ExtractorLinkType.DASH
-                    } else {
-                        ExtractorLinkType.M3U8
+                    val linkType = when {
+                        streamUrl.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+                        streamUrl.contains(".mp4", ignoreCase = true) -> ExtractorLinkType.VIDEO
+                        else -> ExtractorLinkType.M3U8
                     }
                     callback.invoke(
                         newExtractorLink(
@@ -251,14 +333,19 @@ class GetKooraProvider : MainAPI() {
             }
 
             if (found) return true
-            val doc = org.jsoup.Jsoup.parse(decodedHtml, url)
+
+            // 2. متابعة أي iframe داخلي
+            val doc = Jsoup.parse(decodedHtml, url)
             val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
-                val src = iframe.attr("data-src").ifBlank { iframe.attr("src") }
+                val src = iframe.attr("data-litespeed-src")
+                    .ifBlank { iframe.attr("data-src") }
+                    .ifBlank { iframe.attr("src") }
                 val fixed = fixUrl(src)
                 if (fixed.isNotBlank() &&
                     fixed != "about:blank" &&
                     !fixed.contains("google") &&
-                    !fixed.contains("facebook")
+                    !fixed.contains("facebook") &&
+                    !fixed.contains("doubleclick")
                 ) fixed else null
             }
 
@@ -277,6 +364,8 @@ class GetKooraProvider : MainAPI() {
                     found = true
                 }
             }
+
+            // 3. محاولة أخيرة عبر مستخرجات CloudStream الافتراضية
             if (!found) {
                 found = loadExtractor(url, referer, subtitleCallback, callback)
             }
