@@ -46,18 +46,12 @@ class GetKooraProvider : MainAPI() {
             val finishedItems = todayElements.filter { isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val upcomingItems = todayElements.filter { !isLiveMatch(it) && !isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val allTodayItems = todayElements.mapNotNull { parseMatchElement(it) }
-
-            // 1. مباشر 🔴
             if (liveItems.isNotEmpty()) {
                 lists.add(HomePageList("مباشر 🔴", liveItems))
             }
-
-            // 2. انتهت 🔵
             if (finishedItems.isNotEmpty()) {
                 lists.add(HomePageList("انتهت 🔵", finishedItems))
             }
-
-            // 3. البقية
             if (upcomingItems.isNotEmpty()) {
                 lists.add(HomePageList("قادمة ⏳", upcomingItems))
             }
@@ -194,7 +188,6 @@ class GetKooraProvider : MainAPI() {
     }
 
     private fun extractMatchPageTeamPoster(document: Document): String {
-        // 1. استخراج شعار أحد الفريقين من خلفية CSS داخل div.backMatch
         document.select("div.backMatch div.McTeam div.TmFlag, div.McTeam .TmFlag").forEach { flagEl ->
             val style = flagEl.attr("style")
             val bgMatch = Regex("""url\(['"]?(.*?)['"]?\)""").find(style)
@@ -207,8 +200,6 @@ class GetKooraProvider : MainAPI() {
                 return fixUrl(dataBg)
             }
         }
-
-        // 2. احتياطياً: صورة <img> داخل بطاقة الفريق أو شعار الموقع
         val imgFallback = extractImageUrl(
             document.selectFirst(".McTeam img, .TM1 .TM_Logo img, .TM2 .TM_Logo img")
         )
