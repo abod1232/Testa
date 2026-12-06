@@ -9,7 +9,7 @@ import androidx.preference.PreferenceManager
 @CloudstreamPlugin
 class ReplaymatchProvider : Plugin() {
     override fun load(context: Context) {
-        registerMainAPI(FullMatchShowsProvider(context))
+        registerMainAPI(GetKooraProvider(context))
         val prefs by lazy { PreferenceManager.getDefaultSharedPreferences(context) }
 
         openSettings = { activityContext ->
