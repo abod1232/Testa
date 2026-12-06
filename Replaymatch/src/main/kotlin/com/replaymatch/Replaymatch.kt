@@ -59,12 +59,18 @@ class GetKooraProvider : MainAPI() {
             val finishedItems = todayElements.filter { isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val upcomingItems = todayElements.filter { !isLiveMatch(it) && !isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val allTodayItems = todayElements.mapNotNull { parseMatchElement(it) }
+
+            // 1. مباشر 🔴
             if (liveItems.isNotEmpty()) {
                 lists.add(HomePageList("مباشر 🔴", liveItems))
             }
+
+            // 2. انتهت 🔵
             if (finishedItems.isNotEmpty()) {
                 lists.add(HomePageList("انتهت 🔵", finishedItems))
             }
+
+            // 3. البقية
             if (upcomingItems.isNotEmpty()) {
                 lists.add(HomePageList("قادمة ⏳", upcomingItems))
             }
@@ -360,10 +366,13 @@ class GetKooraProvider : MainAPI() {
             val response = app.get(url, referer = referer)
             val rawHtml = response.text
             val decodedHtml = decodeHexEscapes(rawHtml)
+
+            // 1. فحص مشغل siiir.online (tabsConfig + generateToken)
             val siiirStreams = extractSiiirStreams(url, decodedHtml)
             if (siiirStreams.isNotEmpty()) {
                 resolved = siiirStreams
             } else {
+                // 2. فحص AlbaPlayerControl / atob + الروابط المباشرة
                 val b64Regex = Regex(
                     """(?:AlbaPlayerControl|atob)\(\s*["']([A-Za-z0-9+/=]+)["']""",
                     RegexOption.IGNORE_CASE
@@ -396,32 +405,63 @@ class GetKooraProvider : MainAPI() {
                     resolved = directStreams
                 } else {
                     val doc = Jsoup.parse(decodedHtml, url)
-                    val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
-                        val src = iframe.attr("data-litespeed-src")
-                            .ifBlank { iframe.attr("data-src") }
-                            .ifBlank { iframe.attr("src") }
-                        val fixed = fixUrl(src)
-                        if (fixed.isNotBlank() &&
-                            fixed != "about:blank" &&
-                            !fixed.contains("google") &&
-                            !fixed.contains("facebook") &&
-                            !fixed.contains("doubleclick")
-                        ) fixed else null
+
+                    // 3. فحص القنوات الفرعية (.servers a[onclick*=setURL] مثل CH1..CH6 في yalla--shoots.live)
+                    val setUrlChannels = doc.select(".servers a[onclick*=setURL]").mapNotNull { btn ->
+                        val chPath = Regex("""setURL\(\s*['"]([^'"]+)['"]""")
+                            .find(btn.attr("onclick"))?.groupValues?.get(1)?.trim()
+                        if (chPath.isNullOrBlank()) return@mapNotNull null
+                        val chUrl = resolveRelativeUrl(url, chPath)
+                        val chName = btn.text().trim().ifEmpty { "CH" }
+                        chName to chUrl
                     }
 
-                    val nestedResults = mutableListOf<CachedStream>()
-                    for (iframeUrl in nestedIframes) {
-                        nestedResults.addAll(
-                            resolveStreamsWithCache(
-                                url = iframeUrl,
-                                referer = url,
-                                depth = depth + 1,
-                                pathVisited = nextPath,
-                                streamCache = streamCache
+                    if (setUrlChannels.isNotEmpty()) {
+                        resolved = coroutineScope {
+                            setUrlChannels.map { (chName, chUrl) ->
+                                async {
+                                    resolveStreamsWithCache(
+                                        url = chUrl,
+                                        referer = url,
+                                        depth = depth + 1,
+                                        pathVisited = nextPath,
+                                        streamCache = streamCache
+                                    ).map { st ->
+                                        val combinedName = if (st.subName != null) "$chName - ${st.subName}" else chName
+                                        st.copy(subName = combinedName)
+                                    }
+                                }
+                            }.awaitAll().flatten().distinctBy { "${it.subName}|${it.url}" }
+                        }
+                    } else {
+                        // 4. متابعة الـ iframes المتداخلة
+                        val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
+                            val src = iframe.attr("data-litespeed-src")
+                                .ifBlank { iframe.attr("data-src") }
+                                .ifBlank { iframe.attr("src") }
+                            val fixed = resolveRelativeUrl(url, src)
+                            if (fixed.isNotBlank() &&
+                                fixed != "about:blank" &&
+                                !fixed.contains("google") &&
+                                !fixed.contains("facebook") &&
+                                !fixed.contains("doubleclick")
+                            ) fixed else null
+                        }
+
+                        val nestedResults = mutableListOf<CachedStream>()
+                        for (iframeUrl in nestedIframes) {
+                            nestedResults.addAll(
+                                resolveStreamsWithCache(
+                                    url = iframeUrl,
+                                    referer = url,
+                                    depth = depth + 1,
+                                    pathVisited = nextPath,
+                                    streamCache = streamCache
+                                )
                             )
-                        )
+                        }
+                        resolved = nestedResults.distinctBy { "${it.subName}|${it.url}" }
                     }
-                    resolved = nestedResults.distinctBy { it.url }
                 }
             }
         } catch (e: Exception) {
@@ -502,6 +542,7 @@ class GetKooraProvider : MainAPI() {
         cfPools: JSONObject?
     ): String? {
         var path = rawPath.trimStart('/')
+
         val cfwMatch = Regex("""^(cfw\d+)/(.+)$""").find(path)
         if (cfwMatch != null && cfPools != null) {
             val poolArr = jsonArrayToList(cfPools.optJSONArray(cfwMatch.groupValues[1]))
@@ -601,6 +642,13 @@ class GetKooraProvider : MainAPI() {
         )
         val valid = candidates.firstOrNull { it.isNotBlank() && !it.startsWith("data:image") } ?: ""
         return fixUrl(valid)
+    }
+
+    private fun resolveRelativeUrl(baseUrl: String, target: String): String {
+        val trimmed = target.trim()
+        if (trimmed.isBlank() || trimmed == "about:blank") return ""
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        return runCatching { URL(URL(baseUrl), trimmed).toString() }.getOrElse { fixUrl(trimmed) }
     }
 
     private fun fixUrl(url: String): String {
