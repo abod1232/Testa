@@ -53,18 +53,12 @@ class GetKooraProvider : MainAPI() {
             val finishedItems = todayElements.filter { isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val upcomingItems = todayElements.filter { !isLiveMatch(it) && !isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val allTodayItems = todayElements.mapNotNull { parseMatchElement(it) }
-
-            // 1. مباشر 🔴
             if (liveItems.isNotEmpty()) {
                 lists.add(HomePageList("مباشر 🔴", liveItems))
             }
-
-            // 2. انتهت 🔵
             if (finishedItems.isNotEmpty()) {
                 lists.add(HomePageList("انتهت 🔵", finishedItems))
             }
-
-            // 3. البقية
             if (upcomingItems.isNotEmpty()) {
                 lists.add(HomePageList("قادمة ⏳", upcomingItems))
             }
@@ -247,8 +241,6 @@ class GetKooraProvider : MainAPI() {
         }
 
         if (candidatePlayers.isEmpty()) return@coroutineScope false
-
-        // كاش مؤقت لكل جلسة loadLinks: يمنع إعادة طلب نفس رابط المشغل، لكنه يعيد روابطه للسيرفرات المكررة
         val streamCache = ConcurrentHashMap<String, CompletableDeferred<List<CachedStream>>>()
         var foundAny = false
 
@@ -339,8 +331,6 @@ class GetKooraProvider : MainAPI() {
         streamCache: ConcurrentHashMap<String, CompletableDeferred<List<CachedStream>>>
     ): List<CachedStream> {
         if (url.isBlank() || depth > 3 || url in pathVisited) return emptyList()
-
-        // إذا تم طلب هذا المشغل أو يجري طلبه حالياً، ننتظر نتيجته دون إرسال طلب جديد
         streamCache[url]?.let { return it.await() }
 
         val newDeferred = CompletableDeferred<List<CachedStream>>()
