@@ -1,191 +1,134 @@
 package com.replaymatch
 
-import android.content.Context
-import androidx.preference.PreferenceManager
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.newExtractorLink
-import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
-import org.jsoup.nodes.Element
-import java.net.URLEncoder
+import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
+class GetKooraProvider : MainAPI() {
 
-data class MainCategory(val name: String, val url: String, val key: String)
-
-class FullMatchShowsProvider(private val context: Context) : MainAPI() {
-
-    override var name = "FullMatchShows"
-    override var mainUrl = "https://fullmatchshows.com"
-    override var lang = "en"
+    override var name = "GetKoora"
+    override var mainUrl = "https://getkoora.quest"
+    override var lang = "ar"
     override val hasMainPage = true
-    override val supportedTypes = setOf(TvType.Movie)
+    override val supportedTypes = setOf(TvType.Live)
 
-    private val postSelector = "article.bloglo-article, ul#posts-container li.post-item"
-
-    private val categories = listOf(
-        MainCategory("England - Premier League", "$mainUrl/leagues/premier-league/", "show_eng_premier"),
-        MainCategory("England - ChampionShip", "$mainUrl/leagues/championship/", "show_eng_championship"),
-        MainCategory("England - FA Cup", "$mainUrl/leagues/fa-cup/", "show_eng_fa_cup"),
-        MainCategory("England - Carabao Cup", "$mainUrl/leagues/carabao-cup/", "show_eng_carabao"),
-        MainCategory("Spain - La liga", "$mainUrl/leagues/la-liga/", "show_spa_liga"),
-        MainCategory("Spain - Copa Del Rey", "$mainUrl/leagues/copa-del-rey/", "show_spa_copa"),
-        MainCategory("Italy - Serie A", "$mainUrl/leagues/serie-a/", "show_ita_serie_a"),
-        MainCategory("Italy - Coppa Italia", "$mainUrl/leagues/coppa-italia/", "show_ita_coppa"),
-        MainCategory("Germany - DFB Pokal", "$mainUrl/leagues/dfb-pokal/", "show_ger_pokal"),
-        MainCategory("Germany - BundesLiga", "$mainUrl/leagues/bundesliga/", "show_ger_bundesliga"),
-        MainCategory("Netherland - Eredivisie", "$mainUrl/leagues/eredivisie/", "show_ned_eredivisie"),
-        MainCategory("Europe - Champions League", "$mainUrl/leagues/champions-league/", "show_eur_champions"),
-        MainCategory("Europe - Europa League", "$mainUrl/leagues/europa-league/", "show_eur_europa"),
-        MainCategory("Europe - Nations League", "$mainUrl/leagues/nations-league/", "show_eur_nations"),
-        MainCategory("Europe - Super Cup", "$mainUrl/leagues/super-cup/", "show_eur_super_cup"),
-        MainCategory("International - Friendly Match", "$mainUrl/leagues/friendly-match/", "show_int_friendly"),
-        MainCategory("International - Club Friendlies", "$mainUrl/leagues/club-friendlies/", "show_int_club_friendly"),
-        MainCategory("International - World Cup Qualifiers", "$mainUrl/leagues/world-cup-qualifiers/", "show_int_wc_qualifiers"),
-        MainCategory("Extras - Africa Cup", "$mainUrl/leagues/africa-cup/", "show_ext_africa"),
-        MainCategory("Extras - Liga Portugal", "$mainUrl/leagues/liga-portugal/", "show_ext_portugal"),
-        MainCategory("Extras - Saudi Pro League", "$mainUrl/leagues/saudi-pro-league/", "show_ext_saudi"),
-        MainCategory("Extras - Turkish Super Lig", "$mainUrl/leagues/turkish-super-lig/", "show_ext_turkish")
+    override val mainPage = mainPageOf(
+        "$mainUrl/matches-today/" to "مباريات اليوم",
+        "$mainUrl/matches-yesterday/" to "مباريات الأمس",
+        "$mainUrl/matches-tomorrow/" to "مباريات الغد",
     )
 
-    private fun isCategoryEnabled(category: MainCategory): Boolean {
-        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        return prefs.getBoolean(category.key, false)
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (page > 1) {
+            return newHomePageResponse(request.name, emptyList(), hasNext = false)
+        }
+        val document = app.get(request.data).document
+        val items = parseMatches(document)
+        return newHomePageResponse(request.name, items, hasNext = false)
     }
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val document = app.get(if (page == 1) mainUrl else "$mainUrl/page/$page/").document
-        val mainPageItems = parsePostItems(document.select(postSelector))
+    private fun parseMatches(document: Document): List<SearchResponse> {
+        return document.select("div.AY_Match").mapNotNull { match ->
+            parseMatchElement(match)
+        }
+    }
 
-        val lists = mutableListOf(
-            HomePageList("Latest Matches", mainPageItems)
-        )
+    private fun parseMatchElement(el: Element): SearchResponse? {
+        val linkEl = el.selectFirst("> a[href]") ?: el.selectFirst("a[href]") ?: return null
+        val url = fixUrl(linkEl.attr("href"))
+        if (url.isBlank()) return null
 
-        if (page == 1) {
-            categories.forEach { category ->
-                try {
-                    if (!isCategoryEnabled(category)) {
-                        println("Skipping category: ${category.name} (disabled in settings)")
-                        return@forEach
-                    }
-                    val catDoc = app.get(category.url).document
-                    val items = parsePostItems(catDoc.select(postSelector))
-                    if (items.isNotEmpty()) {
-                        lists.add(HomePageList(category.name, items.take(10)))
-                    }
-                } catch (e: Exception) {
-                    logError(e)
-                }
+        val team1 = el.selectFirst(".TM1 .TM_Name")?.text()?.trim().orEmpty()
+        val team2 = el.selectFirst(".TM2 .TM_Name")?.text()?.trim().orEmpty()
+        val time = el.selectFirst(".MT_Time")?.text()?.trim().orEmpty()
+        val status = el.selectFirst(".MT_Stat")?.text()?.trim().orEmpty()
+
+        val title = buildString {
+            if (team1.isNotEmpty() && team2.isNotEmpty()) {
+                append("$team1 ضد $team2")
+            } else {
+                append(linkEl.attr("title").ifBlank { "مباراة" })
+            }
+            val meta = listOf(time, status).filter { it.isNotEmpty() }
+            if (meta.isNotEmpty()) {
+                append(" (${meta.joinToString(" - ")})")
             }
         }
 
-        return newHomePageResponse(lists)
+        val imgEl = el.selectFirst(".TM1 .TM_Logo img") ?: el.selectFirst(".TM2 .TM_Logo img")
+        val posterUrl = extractImageUrl(imgEl)
+
+        return newMovieSearchResponse(
+            name = title,
+            url = url,
+            type = TvType.Live
+        ) {
+            this.posterUrl = posterUrl
+        }
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> = coroutineScope {
+        val q = query.trim()
+        if (q.isEmpty()) return@coroutineScope emptyList()
+
+        val pages = listOf(
+            "$mainUrl/matches-today/",
+            "$mainUrl/matches-yesterday/",
+            "$mainUrl/matches-tomorrow/"
+        )
+
+        val allMatches = pages.map { pageUrl ->
+            async {
+                runCatching {
+                    val doc = app.get(pageUrl).document
+                    doc.select("div.AY_Match").filter { el ->
+                        el.text().contains(q, ignoreCase = true)
+                    }.mapNotNull { parseMatchElement(it) }
+                }.getOrDefault(emptyList())
+            }
+        }.awaitAll().flatten()
+
+        allMatches.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse? {
         val document = app.get(url).document
 
-        val title = document.selectFirst("h1.entry-title, h1.post-title.entry-title")?.text() ?: return null
+        val title = document.selectFirst("h1.EntryTitle")?.text()?.trim()
+            ?: document.selectFirst("title")?.text()?.trim()
+            ?: return null
+
         val posterUrl = fixUrl(
             document.selectFirst("meta[property=og:image]")?.attr("content")
-                ?: document.selectFirst("article .entry-media img, figure.single-featured-image img, .post-thumb img")?.attr("src")
-                ?: ""
+                ?: extractImageUrl(document.selectFirst(".TM1 .TM_Logo img"))
         )
-        val plot = document.select("div.entry-content p").joinToString("\n") { it.text().trim() }
-        val tags = document.select("a[rel=tag], .entry-tags a, div.post-bottom-meta.post-bottom-tags a")
-            .map { it.text().trim() }
-            .distinct()
-        val year = Regex("""\d{4}""").find(title)?.value?.toIntOrNull()
 
-        val recommendations = document.select("#related-posts .related-item, .bloglo-related-posts article").mapNotNull {
-            val recTitleElement = it.selectFirst("h3.post-title a, .entry-title a") ?: return@mapNotNull null
-            val recTitle = recTitleElement.text()
-            val recUrl = fixUrl(recTitleElement.attr("href"))
-            val recImg = it.selectFirst(".post-thumb img, .entry-media img, a.post-thumb img")
-            val recPosterUrl = fixUrl(
-                recImg?.attr("data-src")?.takeIf { src -> src.isNotBlank() }
-                    ?: recImg?.attr("src")
-                    ?: ""
-            )
-            val recYear = Regex("""\d{4}""").find(recTitle)?.value?.toIntOrNull()
-
-            newMovieSearchResponse(
-                name = recTitle,
-                url = recUrl,
-                type = TvType.Movie
-            ) {
-                this.posterUrl = recPosterUrl
-                this.year = recYear
-            }
+        val infoRows = document.select("table tr").mapNotNull { row ->
+            val cells = row.select("th, td").map { it.text().trim() }.filter { it.isNotEmpty() }
+            if (cells.size >= 2) "${cells[0]}: ${cells.drop(1).joinToString(" - ")}" else null
+        }
+        val plot = infoRows.joinToString("\n").ifBlank {
+            document.selectFirst(".match-stream-box h3")?.text()?.trim().orEmpty()
         }
 
         return newMovieLoadResponse(
             name = title,
             url = url,
-            type = TvType.Movie,
+            type = TvType.Live,
             dataUrl = url
         ) {
             this.posterUrl = posterUrl
             this.plot = plot
-            this.tags = tags
-            this.year = year
-            this.recommendations = recommendations
         }
-    }
-
-    private fun parsePostItems(elements: List<Element>): List<SearchResponse> {
-        return elements.mapNotNull {
-            val titleElement = it.selectFirst("h4.entry-title a, h2.post-title a, .entry-title a") ?: return@mapNotNull null
-            val title = titleElement.text()
-            val url = fixUrl(titleElement.attr("href"))
-            val imgElement = it.selectFirst(".post-thumb img, .entry-media img, a.post-thumb img")
-            val posterUrl = fixUrl(
-                imgElement?.attr("data-src")?.takeIf { src -> src.isNotBlank() }
-                    ?: imgElement?.attr("src")
-                    ?: ""
-            )
-            val year = Regex("""\d{4}""").find(title)?.value?.toIntOrNull()
-
-            newMovieSearchResponse(
-                name = title,
-                url = url,
-                type = TvType.Movie
-            ) {
-                this.posterUrl = posterUrl
-                this.year = year
-            }
-        }
-    }
-
-    override suspend fun search(query: String): List<SearchResponse> {
-        return search(query, 1)?.items ?: emptyList()
-    }
-
-    override suspend fun search(query: String, page: Int): SearchResponseList? = coroutineScope {
-        val encoded = URLEncoder.encode(query, "utf-8")
-
-        val candidates = listOf(
-            if (page <= 1) "$mainUrl/?s=$encoded" else "$mainUrl/page/$page/?s=$encoded",
-            if (page <= 1) "$mainUrl/search/$encoded/" else "$mainUrl/search/$encoded/page/$page/"
-        )
-
-        val resultsPerPattern = candidates.map { url ->
-            async {
-                runCatching {
-                    val doc = app.get(url).document
-                    val items = parsePostItems(doc.select(postSelector))
-                    println("Search: tried $url -> found ${items.size} items")
-                    items
-                }.getOrDefault(emptyList())
-            }
-        }.awaitAll()
-
-        val merged = resultsPerPattern.firstOrNull { it.isNotEmpty() } ?: emptyList()
-        newSearchResponseList(merged, merged.isNotEmpty())
     }
 
     override suspend fun loadLinks(
@@ -193,71 +136,180 @@ class FullMatchShowsProvider(private val context: Context) : MainAPI() {
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
-    ): Boolean {
+    ): Boolean = coroutineScope {
         val document = app.get(data).document
-        var foundLinks = false
+        val candidatePlayers = linkedSetOf<String>()
 
-        document.select("iframe").forEach { iframe ->
-            val src = fixUrl(iframe.attr("src").ifBlank { iframe.attr("data-src") })
-            if (src.isNotEmpty() && !src.contains("facebook.com") && !src.contains("google") && !src.startsWith("about:")) {
-                if (processUrlForM3u8(src, data, subtitleCallback, callback)) foundLinks = true
+        document.select("#stream-iframe, .match-stream-box iframe").forEach { iframe ->
+            val src = iframe.attr("data-litespeed-src")
+                .ifBlank { iframe.attr("data-src") }
+                .ifBlank { iframe.attr("src") }
+            if (src.isNotBlank() && src != "about:blank") {
+                candidatePlayers.add(fixUrl(src))
             }
         }
 
-        document.select("a.myButton").forEach { button ->
-            val btnUrl = fixUrl(button.attr("href"))
-            val btnText = button.text().trim().ifEmpty { "Direct Stream" }
-
-            if (btnUrl.isNotEmpty() && btnUrl != data) {
-                if (processUrlForM3u8(btnUrl, data, subtitleCallback, callback, btnText)) foundLinks = true
+        document.selectFirst("#stream-open-link")?.attr("href")?.let { href ->
+            if (href.isNotBlank()) {
+                candidatePlayers.add(fixUrl(href))
             }
         }
 
-        return foundLinks
+        if (candidatePlayers.isEmpty()) return@coroutineScope false
+
+        val visitedUrls = mutableSetOf<String>()
+        val emittedStreams = mutableSetOf<String>()
+        var foundAny = false
+
+        for (playerUrl in candidatePlayers) {
+            try {
+                val playerDoc = app.get(playerUrl).document
+                val serverLinks = playerDoc.select("ul.aplr-menu li a.aplr-link")
+
+                if (serverLinks.isNotEmpty()) {
+                    val results = serverLinks.mapIndexed { idx, link ->
+                        async {
+                            val sUrl = fixUrl(link.attr("href"))
+                            val sName = link.text().trim().ifEmpty { "سيرفر ${idx + 1}" }
+                            extractFromUrl(
+                                url = sUrl,
+                                referer = playerUrl,
+                                serverName = sName,
+                                depth = 0,
+                                visitedUrls = visitedUrls,
+                                emittedStreams = emittedStreams,
+                                subtitleCallback = subtitleCallback,
+                                callback = callback
+                            )
+                        }
+                    }.awaitAll()
+                    if (results.any { it }) foundAny = true
+                } else {
+                    if (extractFromUrl(
+                            url = playerUrl,
+                            referer = data,
+                            serverName = "البث المباشر",
+                            depth = 0,
+                            visitedUrls = visitedUrls,
+                            emittedStreams = emittedStreams,
+                            subtitleCallback = subtitleCallback,
+                            callback = callback
+                        )
+                    ) {
+                        foundAny = true
+                    }
+                }
+            } catch (e: Exception) {
+                logError(e)
+            }
+        }
+
+        foundAny
     }
 
-    private suspend fun processUrlForM3u8(
+    private suspend fun extractFromUrl(
         url: String,
         referer: String,
+        serverName: String,
+        depth: Int,
+        visitedUrls: MutableSet<String>,
+        emittedStreams: MutableSet<String>,
         subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit,
-        namePrefix: String = "Direct Stream"
+        callback: (ExtractorLink) -> Unit
     ): Boolean {
+        if (url.isBlank() || depth > 3 || !visitedUrls.add(url)) return false
+
         return try {
             val response = app.get(url, referer = referer)
-            val html = response.text
+            val decodedHtml = decodeHexEscapes(response.text)
             var found = false
-            val plInitRegex = Regex("""pl\.init\(['"](.*?)['"]\)""")
-            val match = plInitRegex.find(html)
 
-            if (match != null) {
-                var m3u8Url = match.groupValues[1]
-                if (m3u8Url.startsWith("//")) {
-                    m3u8Url = "https:$m3u8Url"
-                }
-
-                if (m3u8Url.isNotEmpty()) {
+            // 1. البحث عن روابط m3u8 أو mpd مباشرة (مثل syria-player و blogspot)
+            val streamRegex = Regex(
+                """https?://[^\s"'<>\\]+?\.(?:m3u8|mpd)(?:\?[^\s"'<>\\]*)?""",
+                RegexOption.IGNORE_CASE
+            )
+            streamRegex.findAll(decodedHtml).forEach { match ->
+                val streamUrl = match.value.replace("\\/", "/")
+                if (emittedStreams.add(streamUrl)) {
+                    val linkType = if (streamUrl.contains(".mpd", ignoreCase = true)) {
+                        ExtractorLinkType.DASH
+                    } else {
+                        ExtractorLinkType.M3U8
+                    }
                     callback.invoke(
                         newExtractorLink(
                             source = this.name,
-                            name = namePrefix,
-                            url = m3u8Url,
+                            name = serverName,
+                            url = streamUrl,
+                            type = linkType
                         ) {
                             this.referer = url
-                            quality = Qualities.P720.value
+                            this.quality = Qualities.P720.value
                         }
                     )
                     found = true
                 }
             }
+
+            if (found) return true
+
+            // 2. متابعة أي iframe داخلي (مثل AlbaPlayer -> syria-player / matchlivehd)
+            val doc = org.jsoup.Jsoup.parse(decodedHtml, url)
+            val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
+                val src = iframe.attr("data-src").ifBlank { iframe.attr("src") }
+                val fixed = fixUrl(src)
+                if (fixed.isNotBlank() &&
+                    fixed != "about:blank" &&
+                    !fixed.contains("google") &&
+                    !fixed.contains("facebook")
+                ) fixed else null
+            }
+
+            for (iframeUrl in nestedIframes) {
+                if (extractFromUrl(
+                        url = iframeUrl,
+                        referer = url,
+                        serverName = serverName,
+                        depth = depth + 1,
+                        visitedUrls = visitedUrls,
+                        emittedStreams = emittedStreams,
+                        subtitleCallback = subtitleCallback,
+                        callback = callback
+                    )
+                ) {
+                    found = true
+                }
+            }
+
+            // 3. محاولة أخيرة عبر مستخرجات CloudStream الافتراضية
             if (!found) {
                 found = loadExtractor(url, referer, subtitleCallback, callback)
             }
 
             found
         } catch (e: Exception) {
+            logError(e)
             false
         }
+    }
+
+    private fun decodeHexEscapes(input: String): String {
+        if (!input.contains("\\x")) return input
+        return Regex("""\\x([0-9a-fA-F]{2})""").replace(input) { match ->
+            match.groupValues[1].toInt(16).toChar().toString()
+        }
+    }
+
+    private fun extractImageUrl(img: Element?): String {
+        if (img == null) return ""
+        val candidates = listOf(
+            img.attr("data-src"),
+            img.attr("data-lazy-src"),
+            img.attr("src")
+        )
+        val valid = candidates.firstOrNull { it.isNotBlank() && !it.startsWith("data:image") } ?: ""
+        return fixUrl(valid)
     }
 
     private fun fixUrl(url: String): String {
