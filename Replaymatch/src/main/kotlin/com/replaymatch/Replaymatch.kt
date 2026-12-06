@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -23,6 +24,12 @@ class GetKooraProvider : MainAPI() {
     override var lang = "ar"
     override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Live)
+
+    private data class CachedStream(
+        val url: String,
+        val referer: String,
+        val type: ExtractorLinkType
+    )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse = coroutineScope {
         if (page > 1) {
@@ -46,12 +53,18 @@ class GetKooraProvider : MainAPI() {
             val finishedItems = todayElements.filter { isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val upcomingItems = todayElements.filter { !isLiveMatch(it) && !isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val allTodayItems = todayElements.mapNotNull { parseMatchElement(it) }
+
+            // 1. مباشر 🔴
             if (liveItems.isNotEmpty()) {
                 lists.add(HomePageList("مباشر 🔴", liveItems))
             }
+
+            // 2. انتهت 🔵
             if (finishedItems.isNotEmpty()) {
                 lists.add(HomePageList("انتهت 🔵", finishedItems))
             }
+
+            // 3. البقية
             if (upcomingItems.isNotEmpty()) {
                 lists.add(HomePageList("قادمة ⏳", upcomingItems))
             }
@@ -200,6 +213,7 @@ class GetKooraProvider : MainAPI() {
                 return fixUrl(dataBg)
             }
         }
+
         val imgFallback = extractImageUrl(
             document.selectFirst(".McTeam img, .TM1 .TM_Logo img, .TM2 .TM_Logo img")
         )
@@ -234,8 +248,8 @@ class GetKooraProvider : MainAPI() {
 
         if (candidatePlayers.isEmpty()) return@coroutineScope false
 
-        val visitedUrls = ConcurrentHashMap.newKeySet<String>()
-        val emittedStreams = ConcurrentHashMap.newKeySet<String>()
+        // كاش مؤقت لكل جلسة loadLinks: يمنع إعادة طلب نفس رابط المشغل، لكنه يعيد روابطه للسيرفرات المكررة
+        val streamCache = ConcurrentHashMap<String, CompletableDeferred<List<CachedStream>>>()
         var foundAny = false
 
         for (playerUrl in candidatePlayers) {
@@ -244,35 +258,68 @@ class GetKooraProvider : MainAPI() {
                 val serverLinks = playerDoc.select("ul.aplr-menu li a.aplr-link")
 
                 if (serverLinks.isNotEmpty()) {
-                    val results = serverLinks.mapIndexed { idx, link ->
+                    val serverResults = serverLinks.mapIndexed { idx, link ->
                         async {
                             val sUrl = fixUrl(link.attr("href"))
                             val sName = link.text().trim().ifEmpty { "سيرفر ${idx + 1}" }
-                            extractFromUrl(
+                            val streams = resolveStreamsWithCache(
                                 url = sUrl,
                                 referer = playerUrl,
-                                serverName = sName,
                                 depth = 0,
-                                visitedUrls = visitedUrls,
-                                emittedStreams = emittedStreams,
-                                subtitleCallback = subtitleCallback,
-                                callback = callback
+                                pathVisited = emptySet(),
+                                streamCache = streamCache
                             )
+                            sName to Pair(sUrl, streams)
                         }
                     }.awaitAll()
-                    if (results.any { it }) foundAny = true
+
+                    for ((sName, pair) in serverResults) {
+                        val (sUrl, streams) = pair
+                        if (streams.isNotEmpty()) {
+                            streams.forEach { stream ->
+                                callback.invoke(
+                                    newExtractorLink(
+                                        source = this@GetKooraProvider.name,
+                                        name = sName,
+                                        url = stream.url,
+                                        type = stream.type
+                                    ) {
+                                        this.referer = stream.referer
+                                        this.quality = Qualities.P720.value
+                                    }
+                                )
+                            }
+                            foundAny = true
+                        } else {
+                            if (loadExtractor(sUrl, playerUrl, subtitleCallback, callback)) {
+                                foundAny = true
+                            }
+                        }
+                    }
                 } else {
-                    if (extractFromUrl(
-                            url = playerUrl,
-                            referer = data,
-                            serverName = "البث المباشر",
-                            depth = 0,
-                            visitedUrls = visitedUrls,
-                            emittedStreams = emittedStreams,
-                            subtitleCallback = subtitleCallback,
-                            callback = callback
-                        )
-                    ) {
+                    val streams = resolveStreamsWithCache(
+                        url = playerUrl,
+                        referer = data,
+                        depth = 0,
+                        pathVisited = emptySet(),
+                        streamCache = streamCache
+                    )
+                    if (streams.isNotEmpty()) {
+                        streams.forEach { stream ->
+                            callback.invoke(
+                                newExtractorLink(
+                                    source = this@GetKooraProvider.name,
+                                    name = "البث المباشر",
+                                    url = stream.url,
+                                    type = stream.type
+                                ) {
+                                    this.referer = stream.referer
+                                    this.quality = Qualities.P720.value
+                                }
+                            )
+                        }
+                        foundAny = true
+                    } else if (loadExtractor(playerUrl, data, subtitleCallback, callback)) {
                         foundAny = true
                     }
                 }
@@ -284,19 +331,28 @@ class GetKooraProvider : MainAPI() {
         foundAny
     }
 
-    private suspend fun extractFromUrl(
+    private suspend fun resolveStreamsWithCache(
         url: String,
         referer: String,
-        serverName: String,
         depth: Int,
-        visitedUrls: MutableSet<String>,
-        emittedStreams: MutableSet<String>,
-        subtitleCallback: (SubtitleFile) -> Unit,
-        callback: (ExtractorLink) -> Unit
-    ): Boolean {
-        if (url.isBlank() || depth > 3 || !visitedUrls.add(url)) return false
+        pathVisited: Set<String>,
+        streamCache: ConcurrentHashMap<String, CompletableDeferred<List<CachedStream>>>
+    ): List<CachedStream> {
+        if (url.isBlank() || depth > 3 || url in pathVisited) return emptyList()
 
-        return try {
+        // إذا تم طلب هذا المشغل أو يجري طلبه حالياً، ننتظر نتيجته دون إرسال طلب جديد
+        streamCache[url]?.let { return it.await() }
+
+        val newDeferred = CompletableDeferred<List<CachedStream>>()
+        val existing = streamCache.putIfAbsent(url, newDeferred)
+        if (existing != null) {
+            return existing.await()
+        }
+
+        val nextPath = pathVisited + url
+        var resolved: List<CachedStream> = emptyList()
+
+        try {
             val response = app.get(url, referer = referer)
             val decodedHtml = decodeHexEscapes(response.text)
 
@@ -313,76 +369,61 @@ class GetKooraProvider : MainAPI() {
             }.joinToString("\n")
 
             val searchContent = "$decodedHtml\n$decodedExtra"
-            var found = false
 
             val streamRegex = Regex(
                 """https?://[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4)(?:\?[^\s"'<>\\]*)?""",
                 RegexOption.IGNORE_CASE
             )
-            streamRegex.findAll(searchContent).forEach { match ->
+
+            val directStreams = streamRegex.findAll(searchContent).map { match ->
                 val streamUrl = match.value.replace("\\/", "/").trim()
-                if (emittedStreams.add(streamUrl)) {
-                    val linkType = when {
-                        streamUrl.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
-                        streamUrl.contains(".mp4", ignoreCase = true) -> ExtractorLinkType.VIDEO
-                        else -> ExtractorLinkType.M3U8
-                    }
-                    callback.invoke(
-                        newExtractorLink(
-                            source = this.name,
-                            name = serverName,
-                            url = streamUrl,
-                            type = linkType
-                        ) {
-                            this.referer = url
-                            this.quality = Qualities.P720.value
-                        }
-                    )
-                    found = true
+                val linkType = when {
+                    streamUrl.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+                    streamUrl.contains(".mp4", ignoreCase = true) -> ExtractorLinkType.VIDEO
+                    else -> ExtractorLinkType.M3U8
                 }
-            }
+                CachedStream(url = streamUrl, referer = url, type = linkType)
+            }.distinctBy { it.url }.toList()
 
-            if (found) return true
-
-            val doc = Jsoup.parse(decodedHtml, url)
-            val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
-                val src = iframe.attr("data-litespeed-src")
-                    .ifBlank { iframe.attr("data-src") }
-                    .ifBlank { iframe.attr("src") }
-                val fixed = fixUrl(src)
-                if (fixed.isNotBlank() &&
-                    fixed != "about:blank" &&
-                    !fixed.contains("google") &&
-                    !fixed.contains("facebook") &&
-                    !fixed.contains("doubleclick")
-                ) fixed else null
-            }
-
-            for (iframeUrl in nestedIframes) {
-                if (extractFromUrl(
-                        url = iframeUrl,
-                        referer = url,
-                        serverName = serverName,
-                        depth = depth + 1,
-                        visitedUrls = visitedUrls,
-                        emittedStreams = emittedStreams,
-                        subtitleCallback = subtitleCallback,
-                        callback = callback
-                    )
-                ) {
-                    found = true
+            if (directStreams.isNotEmpty()) {
+                resolved = directStreams
+            } else {
+                val doc = Jsoup.parse(decodedHtml, url)
+                val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
+                    val src = iframe.attr("data-litespeed-src")
+                        .ifBlank { iframe.attr("data-src") }
+                        .ifBlank { iframe.attr("src") }
+                    val fixed = fixUrl(src)
+                    if (fixed.isNotBlank() &&
+                        fixed != "about:blank" &&
+                        !fixed.contains("google") &&
+                        !fixed.contains("facebook") &&
+                        !fixed.contains("doubleclick")
+                    ) fixed else null
                 }
-            }
 
-            if (!found) {
-                found = loadExtractor(url, referer, subtitleCallback, callback)
+                val nestedResults = mutableListOf<CachedStream>()
+                for (iframeUrl in nestedIframes) {
+                    nestedResults.addAll(
+                        resolveStreamsWithCache(
+                            url = iframeUrl,
+                            referer = url,
+                            depth = depth + 1,
+                            pathVisited = nextPath,
+                            streamCache = streamCache
+                        )
+                    )
+                }
+                resolved = nestedResults.distinctBy { it.url }
             }
-
-            found
         } catch (e: Exception) {
             logError(e)
-            false
+            resolved = emptyList()
+        } finally {
+            newDeferred.complete(resolved)
         }
+
+        return resolved
     }
 
     private fun decodeHexEscapes(input: String): String {
