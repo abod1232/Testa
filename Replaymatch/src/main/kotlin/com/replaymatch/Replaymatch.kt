@@ -223,8 +223,6 @@ class GetKooraProvider : MainAPI() {
             val response = app.get(url, referer = referer)
             val decodedHtml = decodeHexEscapes(response.text)
             var found = false
-
-            // 1. البحث عن روابط m3u8 أو mpd مباشرة (مثل syria-player و blogspot)
             val streamRegex = Regex(
                 """https?://[^\s"'<>\\]+?\.(?:m3u8|mpd)(?:\?[^\s"'<>\\]*)?""",
                 RegexOption.IGNORE_CASE
@@ -253,8 +251,6 @@ class GetKooraProvider : MainAPI() {
             }
 
             if (found) return true
-
-            // 2. متابعة أي iframe داخلي (مثل AlbaPlayer -> syria-player / matchlivehd)
             val doc = org.jsoup.Jsoup.parse(decodedHtml, url)
             val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
                 val src = iframe.attr("data-src").ifBlank { iframe.attr("src") }
@@ -281,8 +277,6 @@ class GetKooraProvider : MainAPI() {
                     found = true
                 }
             }
-
-            // 3. محاولة أخيرة عبر مستخرجات CloudStream الافتراضية
             if (!found) {
                 found = loadExtractor(url, referer, subtitleCallback, callback)
             }
