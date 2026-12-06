@@ -59,18 +59,12 @@ class GetKooraProvider : MainAPI() {
             val finishedItems = todayElements.filter { isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val upcomingItems = todayElements.filter { !isLiveMatch(it) && !isFinishedMatch(it) }.mapNotNull { parseMatchElement(it) }
             val allTodayItems = todayElements.mapNotNull { parseMatchElement(it) }
-
-            // 1. مباشر 🔴
             if (liveItems.isNotEmpty()) {
                 lists.add(HomePageList("مباشر 🔴", liveItems))
             }
-
-            // 2. انتهت 🔵
             if (finishedItems.isNotEmpty()) {
                 lists.add(HomePageList("انتهت 🔵", finishedItems))
             }
-
-            // 3. البقية
             if (upcomingItems.isNotEmpty()) {
                 lists.add(HomePageList("قادمة ⏳", upcomingItems))
             }
@@ -366,13 +360,10 @@ class GetKooraProvider : MainAPI() {
             val response = app.get(url, referer = referer)
             val rawHtml = response.text
             val decodedHtml = decodeHexEscapes(rawHtml)
-
-            // 1. فحص مشغل siiir.online (tabsConfig + generateToken)
             val siiirStreams = extractSiiirStreams(url, decodedHtml)
             if (siiirStreams.isNotEmpty()) {
                 resolved = siiirStreams
             } else {
-                // 2. فحص AlbaPlayerControl / atob + الروابط المباشرة
                 val b64Regex = Regex(
                     """(?:AlbaPlayerControl|atob)\(\s*["']([A-Za-z0-9+/=]+)["']""",
                     RegexOption.IGNORE_CASE
@@ -404,7 +395,6 @@ class GetKooraProvider : MainAPI() {
                 if (directStreams.isNotEmpty()) {
                     resolved = directStreams
                 } else {
-                    // 3. متابعة الـ iframes المتداخلة
                     val doc = Jsoup.parse(decodedHtml, url)
                     val nestedIframes = doc.select("iframe").mapNotNull { iframe ->
                         val src = iframe.attr("data-litespeed-src")
@@ -512,8 +502,6 @@ class GetKooraProvider : MainAPI() {
         cfPools: JSONObject?
     ): String? {
         var path = rawPath.trimStart('/')
-
-        // معالجة cfw1/... عبر cfPools
         val cfwMatch = Regex("""^(cfw\d+)/(.+)$""").find(path)
         if (cfwMatch != null && cfPools != null) {
             val poolArr = jsonArrayToList(cfPools.optJSONArray(cfwMatch.groupValues[1]))
