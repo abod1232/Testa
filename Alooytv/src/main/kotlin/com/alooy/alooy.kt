@@ -107,8 +107,6 @@ class AlooyTvProvider : MainAPI() {
             val epName = element.text()
             val epUrl = element.attr("abs:href")
             if (epUrl.isBlank()) return@mapNotNull null
-
-            // اختيار رابط حلقة أخرى مختلفة لتكون ريفير عند جلب روابط هذه الحلقة
             val otherEpUrl = epUrls.firstOrNull { it != epUrl }
                 ?: if (url != epUrl) url else "${domain.trimEnd('/')}/"
 
@@ -137,11 +135,7 @@ class AlooyTvProvider : MainAPI() {
         val parts = data.split("|", limit = 2)
         val epUrl = parts[0]
         val epReferer = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "${domain.trimEnd('/')}/"
-
-        // جلب صفحة الحلقة باستخدام ريفير الحلقة الأخرى
         val document = app.get(epUrl, referer = epReferer).document
-
-        // الدومين الحالي لريفير رابط الفيديو
         val currentReferer = try {
             val dataUri = URI(epUrl)
             if (!dataUri.scheme.isNullOrBlank() && !dataUri.host.isNullOrBlank()) {
