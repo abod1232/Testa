@@ -125,8 +125,6 @@ class AlooyTvProvider : MainAPI() {
     ): Boolean {
         val domain = getActualDomain()
         val document = app.get(data).document
-
-        // استخراج الدومين الحالي للريفير من رابط الصفحة أو الدومين الأساسي
         val currentReferer = try {
             val dataUri = URI(data)
             if (!dataUri.scheme.isNullOrBlank() && !dataUri.host.isNullOrBlank()) {
@@ -142,7 +140,6 @@ class AlooyTvProvider : MainAPI() {
         document.select("video source").forEach { source ->
             val videoUrl = source.attr("abs:src").ifBlank { source.attr("src") }
             if (videoUrl.isNotBlank()) {
-                // استخراج الهوست من رابط الفيديو
                 val videoHost = try {
                     URI(videoUrl).host.orEmpty()
                 } catch (_: Exception) {
