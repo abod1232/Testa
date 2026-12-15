@@ -93,22 +93,32 @@ class AlooyTvProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse? {
-        val document = app.get(url).document
+        val domain = getActualDomain()
+        val document = app.get(url, referer = "${domain.trimEnd('/')}/").document
 
         val title = document.selectFirst("h1")?.text()?.trim() ?: return null
         val poster = document.selectFirst(".tab-content .col-md-3 img")?.attr("abs:src")
         val description = document.selectFirst(".tab-content .col-md-9 p")?.text()?.trim()
 
-        val episodes = document.select(".season a.btn-ep").map { element ->
+        val epElements = document.select(".season a.btn-ep")
+        val epUrls = epElements.map { it.attr("abs:href") }.filter { it.isNotBlank() }
+
+        val episodes = epElements.mapNotNull { element ->
             val epName = element.text()
             val epUrl = element.attr("abs:href")
-            newEpisode(epUrl) {
+            if (epUrl.isBlank()) return@mapNotNull null
+
+            // اختيار رابط حلقة أخرى مختلفة لتكون ريفير عند جلب روابط هذه الحلقة
+            val otherEpUrl = epUrls.firstOrNull { it != epUrl }
+                ?: if (url != epUrl) url else "${domain.trimEnd('/')}/"
+
+            newEpisode("$epUrl|$otherEpUrl") {
                 this.name = epName
                 this.episode = epName.replace(Regex("[^0-9]"), "").toIntOrNull()
                 this.posterUrl = poster
             }
         }.ifEmpty {
-            listOf(newEpisode(url) { name = "مشاهدة الفيلم" })
+            listOf(newEpisode("$url|${domain.trimEnd('/')}/") { name = "مشاهدة الفيلم" })
         }
 
         return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
@@ -124,9 +134,16 @@ class AlooyTvProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val domain = getActualDomain()
-        val document = app.get(data).document
+        val parts = data.split("|", limit = 2)
+        val epUrl = parts[0]
+        val epReferer = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "${domain.trimEnd('/')}/"
+
+        // جلب صفحة الحلقة باستخدام ريفير الحلقة الأخرى
+        val document = app.get(epUrl, referer = epReferer).document
+
+        // الدومين الحالي لريفير رابط الفيديو
         val currentReferer = try {
-            val dataUri = URI(data)
+            val dataUri = URI(epUrl)
             if (!dataUri.scheme.isNullOrBlank() && !dataUri.host.isNullOrBlank()) {
                 "${dataUri.scheme}://${dataUri.host}/"
             } else {
