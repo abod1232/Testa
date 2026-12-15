@@ -155,8 +155,6 @@ class AlooyTvProvider : MainAPI() {
         val parts = data.split("|", limit = 2)
         val epUrl = parts[0]
         val epReferer = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "${domain.trimEnd('/')}/"
-
-        // جلب صفحة الحلقة بهيدرز المتصفح الكاملة وريفير الحلقة الأخرى
         val document = app.get(
             epUrl,
             headers = getDocumentHeaders(),
