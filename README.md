@@ -1,4 +1,4 @@
-<h2 align="center">📺 إضافات عربية لـ Cloudstream</h1>
+<h2 align="center">📺 إضافات عربية لـ Cloudstream</h2>
 
 <p align="center">
 إضافات عربية مصنوعة لكم يا غوالي لتجربة مشاهدة أسهل وأمتع للأفلام والمسلسلات بالعربية.<br>
