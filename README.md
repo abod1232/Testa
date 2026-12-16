@@ -11,13 +11,13 @@
 </p>
 
 <h2>⬇️ التثبيت والتحميل</h2>
-<p>انسخ الرابط والصقه في التطبيق أو اضغط على الصورة لتحميل الإضافات:</p>
+<p>انسخ الرابط والصقه في التطبيق أو اضغط على زر التثبيت المباشر:</p>
 
 ```text
 https://raw.githubusercontent.com/Abodabodd/re-3arabi/refs/heads/main/repo.json
 ```
 
-<p align="left"><a href="https://abodabodd.github.io/testpage/"><img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTbrCPMjoDiORDnpcSxcPa6g-7bWW31r6-BLQ&s" alt="Install Extensions" /></a></p>
+<p align="left"><a href="https://abodabodd.github.io/testpage/"><img src="https://img.shields.io/badge/Install%20Repository-Cloudstream-2563EB?style=for-the-badge&logo=android&logoColor=white" alt="Install Extensions" height="42"/></a></p>
 
 <p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src="https://raw.githubusercontent.com/recloudstream/cloudstream/HEAD/.github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width="430"/></a></p>
 
