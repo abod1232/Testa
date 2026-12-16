@@ -11,15 +11,15 @@
 </p>
 
 <h2>⬇️ التثبيت والتحميل</h2>
+<p>انسخ الرابط والصقه في التطبيق أو اضغط على الصورة لتحميل الإضافات:</p>
 
-<p><b>1. تحميل تطبيق Cloudstream (نسخة Pre-Release):</b></p>
-<p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src=".github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width="430"/></a></p>
-
-<p><b>2. تحميل الإضافات (انسخ الرابط والصقه في التطبيق أو اضغط على الصورة):</b></p>
-<p align="left">
+```text
 https://raw.githubusercontent.com/Abodabodd/re-3arabi/refs/heads/main/repo.json
-</p>
-<p align="left"><a href="https://abodabodd.github.io/testpage/"><img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTbrCPMjoDiORDnpcSxcPa6g-7bWW31r6-BLQ&s" alt="Install Extensions"/></a></p>
+```
+
+<p align="left"><a href="https://abodabodd.github.io/testpage/"><img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTbrCPMjoDiORDnpcSxcPa6g-7bWW31r6-BLQ&s" alt="Install" /></a></p>
+
+<p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src=".github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width="430"/></a></p>
 
 <h2>📺 لمستخدمي التلفاز (Android TV)</h2>
 <p>
