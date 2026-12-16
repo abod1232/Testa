@@ -1,35 +1,24 @@
 <h1 align="center">📺 إضافات عربية لـ Cloudstream</h1>
 
-<h3 align="center">
-إضافات عربية مصنوعة لكم يا غوالي — من إنتاجي الشخصي لتجربة مشاهدة أسهل وأمتع للأفلام والمسلسلات بالعربية.
-<br>
-هذه الإضافات تهدف لتجميع أفضل المصادر العربية في مكان واحد، لتتمكن من الاستمتاع بالمحتوى بسهولة وسلاسة.
-</h3>
-
 <p align="center">
-✨ <b>سهلة الاستخدام • عملية • خفيفة الوزن • تجربة سلسة</b><br>
-🎬 تدعم جميع أنواع الأفلام والمسلسلات مع التركيز على تجربة مشاهدة ممتعة.
+إضافات عربية مصنوعة لكم يا غوالي لتجربة مشاهدة أسهل وأمتع للأفلام والمسلسلات بالعربية.<br>
+✨ <b>سهلة الاستخدام • عملية • خفيفة الوزن • تجربة سلسة</b>
 </p>
 
 <p align="center">
-  <a href="https://t.me/cs3iq">
-    <img src="https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram"/>
-  </a>
-  &nbsp;
-  <a href="https://discord.gg/zfaXdKpbDH">
-    <img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"/>
-  </a>
+  <a href="https://t.me/cs3iq"><img src="https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram" height="28"/></a>
+  <a href="https://discord.gg/zfaXdKpbDH"><img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" height="28"/></a>
 </p>
 
-<h2>⬇️ انسخ الرابط والصقه في التطبيق أو اضغط على الصورة لتحميل الإضافات</h2>
+<h2>⬇️ التثبيت والتحميل</h2>
+<p>انسخ الرابط والصقه في التطبيق أو اضغط على الصورة لتحميل الإضافات:</p>
 
-<p align="left">
+```text
 https://raw.githubusercontent.com/Abodabodd/re-3arabi/refs/heads/main/repo.json
-</p>
+```
+
 <p align="left">
-<a href="https://abodabodd.github.io/testpage/">
-<img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTbrCPMjoDiORDnpcSxcPa6g-7bWW31r6-BLQ&s" />
-</a>
+<a href="https://abodabodd.github.io/testpage/"><img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTbrCPMjoDiORDnpcSxcPa6g-7bWW31r6-BLQ&s" alt="Install" /></a>
 </p>
 
 <h2>📺 لمستخدمي التلفاز (Android TV)</h2>
@@ -44,7 +33,7 @@ arb
 343
 ```
 
-<p>اذا لم يفتح غير الdns من اعدادات كلاودستريم ⚙️</p>
+<p>إذا لم يفتح معك غيّر الـ DNS من إعدادات Cloudstream ⚙️</p>
 
 <h2>💬 المجتمع والدعم</h2>
 <p>انضم إلينا لمتابعة أحدث التحديثات، الإبلاغ عن المشاكل، أو مشاركة اقتراحاتك:</p>
