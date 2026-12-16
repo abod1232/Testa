@@ -17,9 +17,11 @@
 https://raw.githubusercontent.com/Abodabodd/re-3arabi/refs/heads/main/repo.json
 ```
 
-<p align="left"><a href="https://abodabodd.github.io/testpage/"><img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTbrCPMjoDiORDnpcSxcPa6g-7bWW31r6-BLQ&s" alt="Install" /></a></p>
+<p align="left"><a href="https://abodabodd.github.io/testpage/"><img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTbrCPMjoDiORDnpcSxcPa6g-7bWW31r6-BLQ&s" alt="Install Extensions" /></a></p>
 
-<p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src=".github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width="430"/></a></p>
+<p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src="https://raw.githubusercontent.com/recloudstream/cloudstream/HEAD/.github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width="430"/></a></p>
+
+<p>📖 <b>شرح التطبيق والويكي الرسمي:</b> <a href="https://recloudstream.github.io/csdocs/">Getting Started With Cloudstream</a></p>
 
 <h2>📺 لمستخدمي التلفاز (Android TV)</h2>
 <p>
