@@ -1,4 +1,4 @@
-<h1 align="center">📺 إضافات عربية لـ Cloudstream</h1>
+<h2 align="center">📺 إضافات عربية لـ Cloudstream</h1>
 
 <p align="center">
 إضافات عربية مصنوعة لكم يا غوالي لتجربة مشاهدة أسهل وأمتع للأفلام والمسلسلات بالعربية.<br>
@@ -38,13 +38,11 @@ arb
 
 <p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src="https://raw.githubusercontent.com/recloudstream/cloudstream/HEAD/.github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width="430"/></a></p>
 
-<p>📖 <b>شرح التطبيق والويكي الرسمي:</b> <a href="https://recloudstream.github.io/csdocs/">Getting Started With Cloudstream</a></p>
-
 <h2>💬 المجتمع والدعم</h2>
 <p>انضم إلينا لمتابعة أحدث التحديثات، الإبلاغ عن المشاكل، أو مشاركة اقتراحاتك:</p>
 <ul>
-<li>📢 <b>قناة التليجرام:</b> أحدث الإصدارات والأخبار — <a href="https://t.me/cs3iq">t.me/cs3iq</a></li>
-<li>🎮 <b>سيرفر الديسكورد:</b> نقاشات المجتمع والدعم الفني — <a href="https://discord.gg/zfaXdKpbDH">discord.gg/zfaXdKpbDH</a></li>
+<li>📢 <b>قناة التليجرام:</b> <a href="https://t.me/cs3iq">t.me/cs3iq</a></li>
+<li>🎮 <b>سيرفر الديسكورد:</b> <a href="https://discord.gg/zfaXdKpbDH">discord.gg/zfaXdKpbDH</a></li>
 </ul>
 
 <h2>🌟 الهدف</h2>
@@ -66,6 +64,26 @@ arb
 
 <h2>⚖️ الحقوق</h2>
 <p>📝 حقوق التعديل والاستخدام مفتوحة لجميع المستخدمين.</p>
+<h2>🌙 الروابط الرسمية لـ CloudStream</h2>
+
+<p>
+📱 <b>تحميل التطبيق:</b>
+<a href="https://github.com/recloudstream/cloudstream/releases">
+الصفحة الرسمية للإصدارات
+</a>
+</p>
+
+<p>
+📚 <b>الويكي:</b>
+<a href="https://cloudstream.miraheze.org/wiki/Main_Page">
+CloudStream Wiki
+</a>
+</p>
+
+<p>
+⚠️ يُنصح بتحميل التطبيق من المصادر الرسمية فقط، والتأكد من مصدر أي إضافات قبل استخدامها.
+</p>
+
 
 <h2>⚖️ DMCA Disclaimer</h2>
 <p>
