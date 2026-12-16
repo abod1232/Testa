@@ -11,6 +11,16 @@
 🎬 تدعم جميع أنواع الأفلام والمسلسلات مع التركيز على تجربة مشاهدة ممتعة.
 </p>
 
+<p align="center">
+  <a href="https://t.me/cs3iq">
+    <img src="https://img.shields.io/badge/Telegram-%D9%82%D9%86%D8%A7%D8%A9%20%D8%A7%D9%84%D8%AA%D9%84%D9%8A%D8%AC%D8%B1%D8%A7%D9%85-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram"/>
+  </a>
+  &nbsp;
+  <a href="https://discord.gg/zfaXdKpbDH">
+    <img src="https://img.shields.io/badge/Discord-%D8%B3%D9%8A%D8%B1%D9%81%D8%B1%20%D8%A7%D9%84%D8%AF%D9%8A%D8%B3%D9%83%D9%88%D8%B1%D8%AF-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"/>
+  </a>
+</p>
+
 <h2>⬇️ انسخ الرابط والصقه في التطبيق أو اضغط على الصورة لتحميل الإضافات</h2>
 
 <p align="left">
@@ -35,6 +45,13 @@ arb
 ```
 
 <p>اذا لم يفتح غير الdns من اعدادات كلاودستريم ⚙️</p>
+
+<h2>💬 المجتمع والدعم</h2>
+<p>انضم إلينا لمتابعة أحدث التحديثات، الإبلاغ عن المشاكل، أو مشاركة اقتراحاتك:</p>
+<ul>
+<li>📢 <b>قناة التليجرام:</b> أحدث الإصدارات والأخبار — <a href="https://t.me/cs3iq">t.me/cs3iq</a></li>
+<li>🎮 <b>سيرفر الديسكورد:</b> نقاشات المجتمع والدعم الفني — <a href="https://discord.gg/zfaXdKpbDH">discord.gg/zfaXdKpbDH</a></li>
+</ul>
 
 <h2>🌟 الهدف</h2>
 <ul>
@@ -73,8 +90,3 @@ We hereby issue this notice to clarify that these extensions function similarly 
 <p align="center">
 💖 <b>استمتع بالمشاهدة وشارك التجربة مع الأصدقاء!</b>
 </p>
-
-
-
-
-
