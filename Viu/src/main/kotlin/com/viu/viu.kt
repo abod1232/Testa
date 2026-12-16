@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import java.net.URLEncoder
 import java.util.UUID
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
@@ -151,36 +152,56 @@ class Viu : MainAPI() {
 
     override suspend fun search(query: String, page: Int): SearchResponseList? {
         val headers = getAuthenticatedHeaders()
+        val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val url =
             "$mobileApiUrl?platform_flag_label=web&r=/search/video" +
-                    "&keyword=$query&page=$page&limit=20" +
+                    "&keyword=$encodedQuery&page=$page&limit=20" +
                     "&area_id=$areaId&language_flag_id=$languageId"
 
         val resp = app.get(url, headers = headers)
             .parsedSafe<ViuSearchResponse>()
 
         val results = ArrayList<SearchResponse>()
+
         resp?.data?.series?.forEach { item ->
-            val seriesId = item.seriesId ?: item.id ?: return@forEach
-            val rawTitle = item.seriesName ?: item.name ?: return@forEach
+            val isMovieType = item.isMovie == 1
+            val finalId = if (isMovieType) {
+                item.productId ?: item.id ?: item.seriesId
+            } else {
+                item.seriesId ?: item.id
+            } ?: return@forEach
+
+            val rawTitle = item.seriesName ?: item.name ?: item.title ?: item.synopsis ?: return@forEach
             val isVip = (item.userLevel ?: 0) != 0
             val title = if (isVip) "$VIP_PREFIX$rawTitle" else rawTitle
+            val dataUrl = "$mainUrl/load?type=${if (isMovieType) "movie" else "series"}&id=$finalId&vip=$isVip"
 
-            val dataUrl = "$mainUrl/load?type=series&id=$seriesId&vip=$isVip"
-
-            results.add(
-                newTvSeriesSearchResponse(
-                    title,
-                    dataUrl,
-                    TvType.TvSeries
-                ) {
-                    posterUrl = item.coverImage ?: item.posterUrl
-                }
-            )
+            if (isMovieType) {
+                results.add(
+                    newMovieSearchResponse(
+                        title,
+                        dataUrl,
+                        TvType.Movie
+                    ) {
+                        posterUrl = item.coverImage ?: item.posterUrl
+                    }
+                )
+            } else {
+                results.add(
+                    newTvSeriesSearchResponse(
+                        title,
+                        dataUrl,
+                        TvType.TvSeries
+                    ) {
+                        posterUrl = item.coverImage ?: item.posterUrl
+                    }
+                )
+            }
         }
+
         resp?.data?.movies?.forEach { item ->
-            val productId = item.productId ?: return@forEach
-            val rawTitle = item.name ?: item.title ?: return@forEach
+            val productId = item.productId ?: item.id ?: item.seriesId ?: return@forEach
+            val rawTitle = item.name ?: item.title ?: item.seriesName ?: item.synopsis ?: return@forEach
             val isVip = (item.userLevel ?: 0) != 0
             val title = if (isVip) "$VIP_PREFIX$rawTitle" else rawTitle
 
@@ -196,20 +217,73 @@ class Viu : MainAPI() {
                 }
             )
         }
-        val merged = results
-        return newSearchResponseList(merged, merged.isNotEmpty())
+
+        return newSearchResponseList(results, results.isNotEmpty())
     }
 
     override suspend fun load(url: String): LoadResponse? {
         val headers = getAuthenticatedHeaders()
         val uri = android.net.Uri.parse(url)
-        val seriesId = uri.getQueryParameter("id") ?: return null
+        val id = uri.getQueryParameter("id") ?: return null
         val isVipFromQuery = uri.getQueryParameter("vip")?.toBoolean() ?: false
         val type = uri.getQueryParameter("type") ?: "series"
 
+        if (type == "movie") {
+            val detailHeaders = mapOf(
+                "Authorization" to "Bearer ${getAuthToken()}",
+                "User-Agent" to "okhttp/4.12.0",
+                "Accept" to "application/json",
+                "Referer" to "https://www.viu.com/"
+            )
+
+            val detailUrl = "$mobileApiUrl?r=/vod/detail" +
+                    "&product_id=$id" +
+                    "&platform_flag_label=phone" +
+                    "&language_flag_id=$languageId" +
+                    "&area_id=$areaId" +
+                    "&os_flag_id=2" +
+                    "&countryCode=$countryCode"
+
+            val rawDetail = app.get(detailUrl, headers = detailHeaders).text
+            val detailResp = try {
+                AppUtils.parseJson<ViuDetailResponse>(rawDetail)
+            } catch (e: Exception) {
+                println("[VIU-LOAD-MOVIE] JSON Error: ${e.message}")
+                null
+            }
+
+            val product = detailResp?.data?.currentProduct
+            val ccsId = product?.ccsProductId
+
+            if (!ccsId.isNullOrEmpty()) {
+                val prodId = product.productId ?: id
+                val isVip = isVipFromQuery || (product.userLevel?.toIntOrNull() ?: 0) != 0
+                val rawTitle = product.synopsis?.split("-")?.firstOrNull()?.trim()
+                    ?: product.seriesName
+                    ?: "Viu Movie"
+                val displayTitle = if (isVip) "$VIP_PREFIX$rawTitle" else rawTitle
+
+                val episodeData = mapOf(
+                    "ccs" to ccsId,
+                    "pid" to prodId
+                ).toJson()
+
+                return newMovieLoadResponse(
+                    displayTitle,
+                    url,
+                    TvType.Movie,
+                    episodeData
+                ) {
+                    posterUrl = if (isVip) VIP_IMAGE else (product.coverImage ?: product.seriesCoverImage)
+                    plot = product.description
+                    tags = listOf(if (isVip) "VIP 💲🛑" else "مجاني ✅")
+                }
+            }
+        }
+
         val epUrl = "$mobileApiUrl?platform_flag_label=phone&os_flag_id=2" +
                 "&r=/vod/product-list" +
-                "&series_id=$seriesId" +
+                "&series_id=$id" +
                 "&size=1000" +
                 "&area_id=$areaId" +
                 "&language_flag_id=$languageId"
@@ -317,7 +391,7 @@ class Viu : MainAPI() {
                 val subsList = currentProduct.subtitles
                 println("[VIU-DEBUG] Found Subtitles List Size: ${subsList?.size ?: 0}")
 
-                subsList?.forEachIndexed { index, sub ->
+                subsList?.forEachIndexed { _, sub ->
                     val subUrl = sub.url ?: sub.subtitleUrl
                     val subName = sub.name ?: "Unknown"
                     val subCode = sub.isoCode ?: sub.code ?: "und"
@@ -388,8 +462,15 @@ class Viu : MainAPI() {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class ViuProductDetail(
-        @JsonProperty("product_id") val productId: String?,
-        @JsonProperty("subtitle") val subtitles: List<ViuSubtitle>?
+        @JsonProperty("product_id") val productId: String? = null,
+        @JsonProperty("ccs_product_id") val ccsProductId: String? = null,
+        @JsonProperty("synopsis") val synopsis: String? = null,
+        @JsonProperty("series_name") val seriesName: String? = null,
+        @JsonProperty("description") val description: String? = null,
+        @JsonProperty("cover_image_url") val coverImage: String? = null,
+        @JsonProperty("series_cover_image_url") val seriesCoverImage: String? = null,
+        @JsonProperty("user_level") val userLevel: String? = null,
+        @JsonProperty("subtitle") val subtitles: List<ViuSubtitle>? = null
     )
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -441,7 +522,7 @@ class Viu : MainAPI() {
         @JsonProperty("number") val number: String?,
         @JsonProperty("ccs_product_id") val ccsProductId: String?,
         @JsonProperty("subtitles") val subtitles: List<ViuSubtitle>?,
-        @JsonProperty("user_level") val userLevel: Int? = null // 🟢 تحديد VIP
+        @JsonProperty("user_level") val userLevel: Int? = null
     )
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -479,7 +560,7 @@ class Viu : MainAPI() {
         @JsonProperty("cover_image_url") val coverImage: String?,
         @JsonProperty("series_category_name") val seriesCategoryName: String?,
         @JsonProperty("is_movie") val isMovie: String? = null,
-        @JsonProperty("user_level") val userLevel: Int? = null // 🟢 تحديد VIP للحلقة
+        @JsonProperty("user_level") val userLevel: Int? = null
     )
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -513,6 +594,6 @@ class Viu : MainAPI() {
         @JsonProperty("cover_landscape_image_url") val coverLandscapeImage: String?,
         @JsonProperty("series_cover_landscape_image_url") val seriesCoverLandscapeImage: String?,
         @JsonProperty("is_movie") val isMovie: Int?,
-        @JsonProperty("user_level") val userLevel: Int? = null // 🟢 تحديد VIP في الرئيسية
+        @JsonProperty("user_level") val userLevel: Int? = null
     )
 }
