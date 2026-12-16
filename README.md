@@ -13,11 +13,11 @@
 
 <p align="center">
   <a href="https://t.me/cs3iq">
-    <img src="https://img.shields.io/badge/Telegram-%D9%82%D9%86%D8%A7%D8%A9%20%D8%A7%D9%84%D8%AA%D9%84%D9%8A%D8%AC%D8%B1%D8%A7%D9%85-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram"/>
+    <img src="https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram"/>
   </a>
   &nbsp;
   <a href="https://discord.gg/zfaXdKpbDH">
-    <img src="https://img.shields.io/badge/Discord-%D8%B3%D9%8A%D8%B1%D9%81%D8%B1%20%D8%A7%D9%84%D8%AF%D9%8A%D8%B3%D9%83%D9%88%D8%B1%D8%AF-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"/>
+    <img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"/>
   </a>
 </p>
 
