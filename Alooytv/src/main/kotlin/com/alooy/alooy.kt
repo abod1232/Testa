@@ -25,44 +25,31 @@ class AlooyTvProvider : MainAPI() {
     )
 
     private fun getDocumentHeaders(
-        url: String? = null,
-        secFetchSite: String = "none"
-    ): Map<String, String> {
-        val headers = mutableMapOf(
-            "sec-ch-ua" to "\"Google Chrome\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\"",
-            "sec-ch-ua-mobile" to "?1",
-            "sec-ch-ua-platform" to "\"Android\"",
-            "upgrade-insecure-requests" to "1",
-            "user-agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
-            "accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-            "sec-fetch-site" to secFetchSite,
-            "sec-fetch-mode" to "navigate",
-            "sec-fetch-user" to "?1",
-            "sec-fetch-dest" to "document",
-            "accept-encoding" to "gzip, deflate",
-            "accept-language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
-            "priority" to "u=0, i"
-        )
-
-        if (!url.isNullOrBlank()) {
-            val host = try {
-                URI(url).host
-            } catch (_: Exception) {
-                null
-            }
-            if (!host.isNullOrBlank()) {
-                headers["host"] = host
-            }
-        }
-
-        return headers
-    }
+        secFetchSite: String = "cross-site"
+    ): Map<String, String> = mapOf(
+        "sec-ch-ua" to "\"Google Chrome\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\"",
+        "sec-ch-ua-mobile" to "?1",
+        "sec-ch-ua-platform" to "\"Android\"",
+        "upgrade-insecure-requests" to "1",
+        "user-agent" to "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+        "accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+        "sec-fetch-site" to secFetchSite,
+        "sec-fetch-mode" to "navigate",
+        "sec-fetch-user" to "?1",
+        "sec-fetch-dest" to "document",
+        "accept-language" to "ar-IQ,ar;q=0.9,en-US;q=0.8,en;q=0.7",
+        "priority" to "u=0, i"
+    )
 
     private suspend fun getActualDomain(): String {
         actualDomain?.let { return it }
 
         return try {
-            val doc = app.get(mainUrl, headers = getDocumentHeaders(mainUrl)).document
+            val doc = app.get(
+                mainUrl,
+                headers = getDocumentHeaders(secFetchSite = "none")
+            ).document
+
             val targetLink = doc.select("a").firstOrNull {
                 val href = it.attr("href")
                 it.text().contains("أحدث الحلقات") || href.contains("alooy") || href.contains("ilooy")
@@ -74,10 +61,10 @@ class AlooyTvProvider : MainAPI() {
                 actualDomain = domain
                 domain
             } else {
-                "https://ac.ilooytv.online"
+                "https://af.ilooytv.cc"
             }
         } catch (e: Exception) {
-            "https://ac.ilooytv.online"
+            "https://af.ilooytv.cc"
         }
     }
 
@@ -105,7 +92,11 @@ class AlooyTvProvider : MainAPI() {
                 async {
                     try {
                         val fullUrl = "$domain/${path.trimStart('/')}"
-                        val doc = app.get(fullUrl, headers = getDocumentHeaders(fullUrl)).document
+                        val doc = app.get(
+                            fullUrl,
+                            headers = getDocumentHeaders(secFetchSite = "cross-site"),
+                            referer = "https://fitnur.com/"
+                        ).document
                         val list = doc.select(".movie-container > div").mapNotNull { it.toSearchResult(domain) }
                         if (list.isNotEmpty()) HomePageList(title, list) else null
                     } catch (_: Exception) {
@@ -122,16 +113,20 @@ class AlooyTvProvider : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> {
         val domain = getActualDomain()
         val url = "$domain/search?q=$query"
-        return app.get(url, headers = getDocumentHeaders(url)).document
-            .select(".movie-container > div")
-            .mapNotNull { it.toSearchResult(domain) }
+        return app.get(
+            url,
+            headers = getDocumentHeaders(secFetchSite = "same-origin"),
+            referer = "${domain.trimEnd('/')}/"
+        ).document.select(".movie-container > div").mapNotNull {
+            it.toSearchResult(domain)
+        }
     }
 
     override suspend fun load(url: String): LoadResponse? {
         val domain = getActualDomain()
         val document = app.get(
             url,
-            headers = getDocumentHeaders(url, secFetchSite = "same-origin"),
+            headers = getDocumentHeaders(secFetchSite = "same-origin"),
             referer = "${domain.trimEnd('/')}/"
         ).document
 
@@ -177,7 +172,7 @@ class AlooyTvProvider : MainAPI() {
         val epReferer = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "${domain.trimEnd('/')}/"
         val document = app.get(
             epUrl,
-            headers = getDocumentHeaders(epUrl, secFetchSite = "same-origin"),
+            headers = getDocumentHeaders(secFetchSite = "same-origin"),
             referer = epReferer
         ).document
 
