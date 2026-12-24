@@ -41,6 +41,9 @@ class AlooyTvProvider : MainAPI() {
         "priority" to "u=0, i"
     )
 
+    private fun getPosterHeaders(): Map<String, String> =
+        getDocumentHeaders(secFetchSite = "none")
+
     private suspend fun getActualDomain(): String {
         actualDomain?.let { return it }
 
@@ -74,12 +77,17 @@ class AlooyTvProvider : MainAPI() {
         val href = a.attr("href")
         val url = if (href.startsWith("http")) href else "$domain/${href.trimStart('/')}"
 
-        val posterUrl = this.selectFirst("img.lazy")?.let {
+        val rawPoster = this.selectFirst("img.lazy")?.let {
             it.attr("data-src").ifBlank { it.attr("src") }
+        }?.trim()
+
+        val posterUrl = rawPoster?.takeIf { it.isNotBlank() }?.let {
+            if (it.startsWith("http")) it else "$domain/${it.trimStart('/')}"
         }
 
         return newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
             this.posterUrl = posterUrl
+            this.posterHeaders = getPosterHeaders()
         }
     }
 
@@ -156,6 +164,7 @@ class AlooyTvProvider : MainAPI() {
 
         return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
             this.posterUrl = poster
+            this.posterHeaders = getPosterHeaders()
             this.plot = description
         }
     }
