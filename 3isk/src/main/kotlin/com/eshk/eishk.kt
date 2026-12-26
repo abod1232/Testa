@@ -91,7 +91,7 @@ class DonghuaArabic : MainAPI() {
             "$sbUrl/rest/v1/anime",
             headers = sbHeaders(),
             params = params
-        ).parsedSafe<List<AnimeItem>>() ?: emptyList()
+        ).parsedSafe<Array<AnimeItem>>()?.toList() ?: emptyList()
 
         val searchList = items.map { it.toSearchResponse() }
         return newHomePageResponse(
@@ -111,7 +111,7 @@ class DonghuaArabic : MainAPI() {
                 "select" to "id,title,title_en,slug,cover_image,rating,status",
                 "limit" to "25"
             )
-        ).parsedSafe<List<AnimeItem>>() ?: emptyList()
+        ).parsedSafe<Array<AnimeItem>>()?.toList() ?: emptyList()
 
         return items.map { it.toSearchResponse() }
     }
@@ -121,16 +121,14 @@ class DonghuaArabic : MainAPI() {
         val slugOrId = url.substringAfter("/anime/").substringBefore("/").trim()
         val isUuid = Regex("""^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$""").matches(slugOrId)
 
-        val animeList = app.get(
+        val anime = app.get(
             "$sbUrl/rest/v1/anime",
             headers = sbHeaders(),
             params = mapOf(
                 (if (isUuid) "id" else "slug") to "eq.$slugOrId",
                 "select" to "id,title,title_en,description,cover_image,banner_image,genres,rating,status,year,slug"
             )
-        ).parsedSafe<List<AnimeItem>>()
-
-        val anime = animeList?.firstOrNull()
+        ).parsedSafe<Array<AnimeItem>>()?.firstOrNull()
             ?: throw ErrorLoadingException("لم يتم العثور على العمل")
 
         val episodesRaw = app.get(
@@ -141,7 +139,7 @@ class DonghuaArabic : MainAPI() {
                 "select" to "id,episode_number,episode_end,title,quality,content_type",
                 "order" to "episode_number.asc.nullsfirst"
             )
-        ).parsedSafe<List<EpisodeItem>>() ?: emptyList()
+        ).parsedSafe<Array<EpisodeItem>>()?.toList() ?: emptyList()
 
         val epList = episodesRaw
             .filter { it.contentType?.lowercase() != "trailer" }
@@ -209,7 +207,7 @@ class DonghuaArabic : MainAPI() {
                 "id" to "eq.$epId",
                 "select" to "video_sources,download_sources"
             )
-        ).parsedSafe<List<EpisodeSources>>()?.firstOrNull() ?: return false
+        ).parsedSafe<Array<EpisodeSources>>()?.firstOrNull() ?: return false
 
         val allSources = (epDetails.videoSources ?: emptyList()) + (epDetails.downloadSources ?: emptyList())
 
