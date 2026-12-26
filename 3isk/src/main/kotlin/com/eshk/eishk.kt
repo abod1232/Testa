@@ -1,312 +1,194 @@
 package com.eshk
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.utils.ExtractorLink
-import com.lagradost.cloudstream3.utils.newExtractorLink
-import com.lagradost.cloudstream3.utils.loadExtractor
-import com.lagradost.cloudstream3.utils.Qualities
-import org.json.JSONObject
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import java.net.URL
+import com.lagradost.cloudstream3.utils.*
 
-
-
-class FiveTVProvider : MainAPI() {
-    override var mainUrl = "https://5tv.rest"
-    override var name = "5TV"
-    override var lang = "ar"
+class DonghuaArabic : MainAPI() {
+    override var mainUrl = "https://www.donghuarabic.com"
+    override var name = "DonghuaArabic"
     override val hasMainPage = true
-    override val supportedTypes = setOf(
-        TvType.Movie,
-        TvType.TvSeries,
-        TvType.AsianDrama,
-        TvType.Anime
-    )
+    override var lang = "ar"
+    override val hasQuickSearch = true
+    override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
-    private val browserHeaders = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "Referer" to "$mainUrl/"
-    )
+    private val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
+    // حفظ رابط ومفتاح Supabase مؤقتاً في الذاكرة لتسريع الطلبات
+    private var cachedSbUrl: String? = null
+    private var cachedSbKey: String? = null
+
+    private suspend fun getSupabaseConfig(): Pair<String, String> {
+        if (cachedSbUrl != null && cachedSbKey != null) {
+            return cachedSbUrl!! to cachedSbKey!!
+        }
+
+        val homeHtml = app.get(mainUrl, headers = mapOf("User-Agent" to userAgent)).text
+        val jsPathMatch = Regex("""/assets/(index-[^"']+\.js)""").find(homeHtml)
+        val jsPath = jsPathMatch?.let { "/assets/${it.groupValues[1]}" } ?: "/assets/index-BN7-H01_.js"
+
+        val jsText = app.get("$mainUrl$jsPath", headers = mapOf("User-Agent" to userAgent)).text
+        val sbUrl = Regex("""https://[a-zA-Z0-9-]+\.supabase\.co""").find(jsText)?.value
+            ?: throw ErrorLoadingException("لم يتم العثور على رابط Supabase")
+        val sbKey = Regex("""eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+""").find(jsText)?.value
+            ?: throw ErrorLoadingException("لم يتم العثور على مفتاح Supabase")
+
+        cachedSbUrl = sbUrl
+        cachedSbKey = sbKey
+        return sbUrl to sbKey
+    }
+
+    private suspend fun sbHeaders(): Map<String, String> {
+        val (_, key) = getSupabaseConfig()
+        return mapOf(
+            "apikey" to key,
+            "Authorization" to "Bearer $key",
+            "User-Agent" to userAgent
+        )
+    }
+
+    // أقسام الصفحة الرئيسية (بما فيها أهم الفئات)
     override val mainPage = mainPageOf(
-        mainUrl to "الرئيسية"
+        "latest" to "أحدث الأعمال",
+        "popular" to "الأعمال الشائعة",
+        "rating" to "الأعلى تقييماً",
+        "genre:أكشن" to "أكشن",
+        "genre:فنون قتالية" to "فنون قتالية",
+        "genre:زراعة" to "زراعة",
+        "genre:فانتازيا" to "فانتازيا",
+        "genre:إيسكاي" to "إيسكاي",
+        "genre:تناسخ" to "تناسخ",
+        "genre:أساطير" to "أساطير",
+        "genre:خيال علمي" to "خيال علمي",
+        "genre:رعب" to "رعب"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val document = app.get(mainUrl, headers = browserHeaders).document
-        val homeSections = mutableListOf<HomePageList>()
+        val (sbUrl, _) = getSupabaseConfig()
+        val limit = 20
+        val offset = (page - 1) * limit
 
-        document.select("section.ftv-home-section").forEach { section ->
-            val sectionTitle = section.selectFirst("h2")?.text()?.trim() ?: return@forEach
-            val items = mutableListOf<SearchResponse>()
+        val params = mutableMapOf(
+            "is_published" to "eq.true",
+            "select" to "id,title,title_en,slug,cover_image,rating,status",
+            "limit" to limit.toString(),
+            "offset" to offset.toString()
+        )
 
-            section.select("article.ftv-home-poster-card").forEach { card ->
-                parseCard(card)?.let { items.add(it) }
+        when {
+            request.data == "latest" -> params["order"] = "created_at.desc"
+            request.data == "popular" -> {
+                params["is_popular"] = "eq.true"
+                params["order"] = "rating.desc"
             }
-
-            section.select("article.ftv-home-episode-card").forEach { card ->
-                parseEpisodeCard(card)?.let { items.add(it) }
-            }
-
-            section.select("article.ftv-status-row__card").forEach { card ->
-                parseStatusCard(card)?.let { items.add(it) }
-            }
-
-            if (items.isNotEmpty()) {
-                homeSections.add(HomePageList(sectionTitle, items))
-            }
-        }
-
-        return newHomePageResponse(homeSections)
-    }
-
-    private fun parseCard(element: Element): SearchResponse? {
-        val title = element.selectFirst(".ftv-home-poster-card__title")?.text()?.trim() ?: return null
-        val url = element.selectFirst(".ftv-home-poster-card__image")?.attr("href") ?: return null
-        val poster = element.selectFirst("img")?.let {
-            it.attr("src").ifEmpty { it.attr("data-src") }
-        }
-
-        val isMovie = element.hasClass("ftv-home-poster-card--movie") || url.contains("/movie/")
-
-        return if (isMovie) {
-            newMovieSearchResponse(title, url, TvType.Movie) {
-                this.posterUrl = poster
-            }
-        } else {
-            newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
-                this.posterUrl = poster
+            request.data == "rating" -> params["order"] = "rating.desc"
+            request.data.startsWith("genre:") -> {
+                val genre = request.data.removePrefix("genre:")
+                params["genres"] = """cs.{"$genre"}"""
+                params["order"] = "updated_at.desc"
             }
         }
-    }
 
-    private fun parseEpisodeCard(element: Element): SearchResponse? {
-        val titleEl = element.selectFirst(".ftv-home-episode-card__title") ?: return null
-        val title = titleEl.text().trim()
-        val url = titleEl.attr("href") ?: return null
-        val poster = element.selectFirst("img")?.let {
-            it.attr("src").ifEmpty { it.attr("data-src") }
-        }
-        val meta = element.selectFirst(".ftv-home-episode-card__meta")?.text()?.replace("\n", " ")?.trim()
-        val fullTitle = if (!meta.isNullOrEmpty()) "$title ($meta)" else title
+        val items = app.get(
+            "$sbUrl/rest/v1/anime",
+            headers = sbHeaders(),
+            params = params
+        ).parsedSafe<List<AnimeItem>>() ?: emptyList()
 
-        return newTvSeriesSearchResponse(fullTitle, url, TvType.TvSeries) {
-            this.posterUrl = poster
-        }
-    }
-
-    private fun parseStatusCard(element: Element): SearchResponse? {
-        val link = element.selectFirst("a.ftv-status-row__link") ?: return null
-        val url = link.attr("href") ?: return null
-        val title = element.selectFirst("h3")?.text()?.trim() ?: return null
-        val poster = element.selectFirst("img")?.attr("src")
-
-        return newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
-            this.posterUrl = poster
-        }
+        val searchList = items.map { it.toSearchResponse() }
+        return newHomePageResponse(
+            list = HomePageList(request.name, searchList),
+            hasNext = items.size >= limit
+        )
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val searchUrl = "$mainUrl/search/?q=$query"
-        val document = app.get(searchUrl, headers = browserHeaders).document
+        val (sbUrl, _) = getSupabaseConfig()
+        val items = app.get(
+            "$sbUrl/rest/v1/anime",
+            headers = sbHeaders(),
+            params = mapOf(
+                "is_published" to "eq.true",
+                "or" to "(title.ilike.*$query*,title_en.ilike.*$query*,description.ilike.*$query*)",
+                "select" to "id,title,title_en,slug,cover_image,rating,status",
+                "limit" to "25"
+            )
+        ).parsedSafe<List<AnimeItem>>() ?: emptyList()
 
-        return document.select(".ftv-search-grid article").mapNotNull { element ->
-            parseCard(element)
-        }
+        return items.map { it.toSearchResponse() }
     }
 
-    override suspend fun load(url: String): LoadResponse? {
-        var finalUrl = url
-        if (url.contains("/episode/")) {
-            try {
-                val epDoc = app.get(url, headers = browserHeaders).document
-                val backLink = epDoc.selectFirst("a.ftv-episode-poster-back")?.attr("href")
-                if (!backLink.isNullOrEmpty()) {
-                    finalUrl = backLink
+    override suspend fun load(url: String): LoadResponse {
+        val (sbUrl, _) = getSupabaseConfig()
+        val slugOrId = url.substringAfter("/anime/").substringBefore("/").trim()
+        val isUuid = Regex("""^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$""").matches(slugOrId)
+
+        val animeList = app.get(
+            "$sbUrl/rest/v1/anime",
+            headers = sbHeaders(),
+            params = mapOf(
+                (if (isUuid) "id" else "slug") to "eq.$slugOrId",
+                "select" to "id,title,title_en,description,cover_image,banner_image,genres,rating,status,year,slug"
+            )
+        ).parsedSafe<List<AnimeItem>>()
+
+        val anime = animeList?.firstOrNull()
+            ?: throw ErrorLoadingException("لم يتم العثور على العمل")
+
+        val episodesRaw = app.get(
+            "$sbUrl/rest/v1/episodes",
+            headers = sbHeaders(),
+            params = mapOf(
+                "anime_id" to "eq.${anime.id}",
+                "select" to "id,episode_number,episode_end,title,quality,content_type",
+                "order" to "episode_number.asc.nullsfirst"
+            )
+        ).parsedSafe<List<EpisodeItem>>() ?: emptyList()
+
+        val epList = episodesRaw
+            .filter { it.contentType?.lowercase() != "trailer" }
+            .map { ep ->
+                val epNum = ep.episodeNumber?.toInt()
+                val epName = when {
+                    !ep.title.isNullOrBlank() -> ep.title
+                    ep.episodeEnd != null && ep.episodeEnd != ep.episodeNumber ->
+                        "الحلقات ${ep.episodeNumber?.toInt()}-${ep.episodeEnd.toInt()}"
+                    epNum != null -> "الحلقة $epNum"
+                    else -> "حلقة"
                 }
-            } catch (_: Exception) {}
+                newEpisode("$mainUrl/anime/$slugOrId/ep/${ep.id}") {
+                    this.name = epName + (ep.quality?.let { " [$it]" } ?: "")
+                    this.episode = epNum
+                }
+            }
+
+        val showStatus = when (anime.status) {
+            "completed" -> ShowStatus.Completed
+            else -> ShowStatus.Ongoing
         }
 
-        val document = app.get(finalUrl, headers = browserHeaders).document
-
-        val title = document.selectFirst("h1.ftv-content-hero__title")?.text()?.trim() ?: return null
-        val poster = document.selectFirst(".ftv-content-hero__poster img")?.attr("src")
-        val description = document.selectFirst(".ftv-content-hero__description p")?.text()?.trim()
-        val year = document.selectFirst(".ftv-content-hero__year a")?.text()?.trim()?.toIntOrNull()
-        val genres = document.select(".ftv-content-hero__genres a").map { it.text().trim() }
-
-        val isMovie = finalUrl.contains("/movie/")
-
-        return if (isMovie) {
-            newMovieLoadResponse(title, finalUrl, TvType.Movie, finalUrl) {
-                this.posterUrl = poster
-                this.plot = description
-                this.year = year
-                this.tags = genres
+        return if (anime.status == "movie" && epList.size == 1) {
+            newMovieLoadResponse(anime.title, url, TvType.AnimeMovie, epList.first().data) {
+                this.posterUrl = anime.coverImage
+                this.backgroundPosterUrl = anime.bannerImage ?: anime.coverImage
+                this.plot = anime.description
+                this.year = anime.year
+                this.tags = anime.genres
+                this.rating = anime.rating?.times(1000)?.toInt()
             }
         } else {
-            val episodes = mutableListOf<Episode>()
-            val episodeElements = document.select(".ftv-series-episodes-grid .ftv-episode-completion-item, .ftv-episodes-grid .ftv-episode-completion-item")
-
-            episodeElements.forEach { el ->
-                val epHref = el.selectFirst("a.ftv-series-episode-card, a.ftv-episode-card")?.attr("href") ?: return@forEach
-                val epTitle = el.selectFirst(".ftv-series-episode-card__body strong, .ftv-episode-card__text strong")?.text()?.trim() ?: "حلقة"
-                val epNum = Regex("""\d+""").find(epTitle)?.value?.toIntOrNull()
-
-                episodes.add(
-                    newEpisode(epHref) {
-                        this.name = epTitle
-                        this.episode = epNum
-                        this.posterUrl = poster
-                    }
-                )
-            }
-            episodes.sortBy { it.episode }
-
-            newTvSeriesLoadResponse(title, finalUrl, TvType.TvSeries, episodes) {
-                this.posterUrl = poster
-                this.plot = description
-                this.year = year
-                this.tags = genres
+            newAnimeLoadResponse(anime.title, url, TvType.Anime) {
+                this.posterUrl = anime.coverImage
+                this.backgroundPosterUrl = anime.bannerImage ?: anime.coverImage
+                this.plot = anime.description
+                this.year = anime.year
+                this.tags = anime.genres
+                this.showStatus = showStatus
+                this.rating = anime.rating?.times(1000)?.toInt()
+                addEpisodes(DubStatus.Subbed, epList)
             }
         }
     }
-
-    private fun unescapeHtml(text: String): String {
-        return text
-            .replace("&amp;", "&")
-            .replace("&quot;", "\"")
-            .replace("&#039;", "'")
-            .replace("&apos;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("\\\"", "\"")
-            .replace("\\'", "'")
-    }
-
-    private fun unpackDeanEdwards(scriptText: String): String {
-        try {
-            var splitIdx = scriptText.lastIndexOf(".split('|')")
-            if (splitIdx == -1) {
-                splitIdx = scriptText.lastIndexOf(".split(\"|\")")
-            }
-            if (splitIdx == -1) return ""
-
-            val sub = scriptText.substring(0, splitIdx)
-            val paramsRegex = Regex(""",\s*(\d+)\s*,\s*(\d+)\s*,\s*['"]""")
-            val matches = paramsRegex.findAll(sub).toList()
-            if (matches.isEmpty()) return ""
-
-            val lastMatch = matches.last()
-            val a = lastMatch.groupValues[1].toIntOrNull() ?: return ""
-            val c = lastMatch.groupValues[2].toIntOrNull() ?: return ""
-
-            val kStr = sub.substring(lastMatch.range.last + 1)
-            val k = kStr.split("|")
-
-            val lastBrace = sub.lastIndexOf('}', lastMatch.range.first)
-            if (lastBrace == -1) return ""
-
-            var pStart = sub.indexOf('\'', lastBrace)
-            if (pStart == -1 || pStart > lastMatch.range.first) {
-                pStart = sub.indexOf('"', lastBrace)
-            }
-            if (pStart == -1) return ""
-
-            val p = sub.substring(pStart + 1, lastMatch.range.first).trimEnd('\'', '"')
-
-            fun getBaseNString(num: Int, base: Int): String {
-                val chars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                if (num == 0) return "0"
-                var n = num
-                var res = ""
-                while (n > 0) {
-                    res = chars[n % base] + res
-                    n /= base
-                }
-                return if (res.isEmpty()) "0" else res
-            }
-
-            val lookup = mutableMapOf<String, String>()
-            for (i in 0 until c) {
-                val key = getBaseNString(i, a)
-                val value = if (i < k.size && k[i].isNotEmpty()) k[i] else key
-                lookup[key] = value
-            }
-
-            val wordRegex = Regex("""\b\w+\b""")
-            return wordRegex.replace(p) { matchResult ->
-                val word = matchResult.value
-                lookup[word] ?: word
-            }
-        } catch (_: Exception) {
-            return ""
-        }
-    }
-
-    private fun cleanUrl(rawUrl: String): String {
-        var clean = rawUrl.replace("\\/", "/")
-        clean = unescapeHtml(clean)
-        clean = clean.split("\"")[0].split("'")[0]
-        clean = clean.split("<")[0].split(">")[0]
-        clean = clean.split(",")[0].split("\\")[0]
-        return clean.trim()
-    }
-
-    private suspend fun verifyAndGetHeaders(videoUrl: String, domain: String): Map<String, String>? {
-        val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-
-        val headersWithReferer = mapOf(
-            "User-Agent" to userAgent,
-            "Referer" to domain,
-            "Origin" to domain.removeSuffix("/"),
-            "Range" to "bytes=0-1"
-        )
-
-        val headersWithoutReferer = mapOf(
-            "User-Agent" to userAgent,
-            "Range" to "bytes=0-1"
-        )
-
-        try {
-            val resNoRef = app.get(videoUrl, headers = headersWithoutReferer, timeout = 6)
-            if (resNoRef.code in 200..299) {
-                return emptyMap()
-            }
-        } catch (_: Exception) {}
-
-        try {
-            val resWithRef = app.get(videoUrl, headers = headersWithReferer, timeout = 6)
-            if (resWithRef.code in 200..299) {
-                return mapOf("Referer" to domain, "Origin" to domain.removeSuffix("/"))
-            }
-        } catch (_: Exception) {}
-
-        if (videoUrl.contains(".m3u8")) {
-            try {
-                val resM3u8WithRef = app.get(videoUrl, headers = mapOf("Referer" to domain), timeout = 6)
-                if (resM3u8WithRef.code in 200..299) return mapOf("Referer" to domain)
-            } catch (_: Exception) {}
-
-            try {
-                val resM3u8NoRef = app.get(videoUrl, headers = emptyMap(), timeout = 6)
-                if (resM3u8NoRef.code in 200..299) return emptyMap()
-            } catch (_: Exception) {}
-        }
-
-        return null
-    }
-
-    data class ServerTarget(
-        val name: String,
-        val url: String,
-        val isDownload: Boolean,
-        val serverId: String = ""
-    )
 
     override suspend fun loadLinks(
         data: String,
@@ -314,180 +196,135 @@ class FiveTVProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val pageRes = try {
-            app.get(data, headers = browserHeaders)
-        } catch (_: Exception) {
-            return false
-        }
+        val (sbUrl, _) = getSupabaseConfig()
+        val epId = data.substringAfterLast("/ep/")
 
-        val document = pageRes.document
-        val pageCookies = pageRes.cookies
+        val epDetails = app.get(
+            "$sbUrl/rest/v1/episodes",
+            headers = sbHeaders(),
+            params = mapOf(
+                "id" to "eq.$epId",
+                "select" to "video_sources,download_sources"
+            )
+        ).parsedSafe<List<EpisodeSources>>()?.firstOrNull() ?: return false
 
-        val pageUri = URL(data)
-        val baseUrl = "${pageUri.protocol}://${pageUri.host}"
+        val allSources = (epDetails.videoSources ?: emptyList()) + (epDetails.downloadSources ?: emptyList())
 
-        val mediaSection = document.selectFirst("section.ftv-media-servers")
-        val objectId = mediaSection?.attr("data-history-object-id")?.trim().orEmpty()
-        val ajaxPath = mediaSection?.attr("data-history-ajax")?.trim().orEmpty()
-            .ifEmpty { "/wp-admin/admin-ajax.php" }
-        val ajaxUrl = if (ajaxPath.startsWith("http")) {
-            ajaxPath
-        } else {
-            "$baseUrl${if (ajaxPath.startsWith("/")) "" else "/"}$ajaxPath"
-        }
+        for (src in allSources) {
+            val rawUrl = src.url?.trim() ?: continue
+            if (rawUrl.isBlank()) continue
+            val serverName = src.name ?: "Server"
 
-        val targets = mutableListOf<ServerTarget>()
-        val seenKeys = mutableSetOf<String>()
+            // تحويل كود التضمين (مثل Rumble script) إلى رابط نظيف كما يفعل WatchPage
+            val normalizedUrl = normalizeEmbedUrl(serverName, rawUrl)
+            if (normalizedUrl.isBlank()) continue
 
-        val iframeSrc = document.selectFirst(".ftv-player-iframe")?.attr("src")?.trim() ?: ""
-        if (iframeSrc.isNotEmpty() && iframeSrc != "about:blank" && seenKeys.add(iframeSrc)) {
-            targets.add(ServerTarget("Direct Player", iframeSrc, false))
-        }
-
-        document.select(".ftv-watch-tabs button.ftv-watch-tab").forEach { tab ->
-            val u = tab.attr("data-server-url").trim()
-            val serverId = tab.attr("data-server-id").trim()
-            val name = tab.selectFirst("strong")?.text()?.trim() ?: "Stream"
-            val key = serverId.ifEmpty { u }
-            if ((u.isNotEmpty() || serverId.isNotEmpty()) && seenKeys.add(key)) {
-                targets.add(ServerTarget(name, u, false, serverId))
+            if (Regex("""\.(mp4|m3u8)(\?|#|$)""", RegexOption.IGNORE_CASE).containsMatchIn(normalizedUrl)) {
+                callback.invoke(
+                    newExtractorLink(
+                        source = serverName,
+                        name = serverName,
+                        url = normalizedUrl,
+                        type = if (normalizedUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = "$mainUrl/"
+                        this.quality = Qualities.Unknown.value
+                    }
+                )
+            } else {
+                loadExtractor(normalizedUrl, "$mainUrl/", subtitleCallback, callback)
             }
         }
-
-        document.select(".ftv-download-list article.ftv-download-server a").forEach { link ->
-            val u = link.attr("href").trim()
-            val parentArticle = link.parents().firstOrNull { it.hasClass("ftv-download-server") }
-            val name = parentArticle?.selectFirst("strong")?.text()?.trim() ?: "Download"
-            if (u.isNotEmpty() && seenKeys.add(u)) {
-                targets.add(ServerTarget(name, u, true))
-            }
-        }
-
-        coroutineScope {
-            targets.map { target ->
-                async {
-                    var serverUrl = target.url
-
-                    if (!target.isDownload && objectId.isNotEmpty() && target.serverId.isNotEmpty()) {
-                        try {
-                            val ajaxRes = app.post(
-                                url = ajaxUrl,
-                                headers = mapOf(
-                                    "User-Agent" to (browserHeaders["User-Agent"] ?: ""),
-                                    "Origin" to baseUrl,
-                                    "Referer" to data,
-                                    "Accept" to "*/*"
-                                ),
-                                data = mapOf(
-                                    "action" to "ftv_71_access_url",
-                                    "object_id" to objectId,
-                                    "server_id" to target.serverId,
-                                    "server_type" to "watch"
-                                ),
-                                cookies = pageCookies,
-                                timeout = 10
-                            )
-                            val json = JSONObject(ajaxRes.text)
-                            if (json.optBoolean("success")) {
-                                val signedUrl = json.optJSONObject("data")?.optString("url")?.trim().orEmpty()
-                                if (signedUrl.isNotEmpty()) {
-                                    serverUrl = signedUrl
-                                }
-                            }
-                        } catch (_: Exception) {}
-                    }
-
-                    if (serverUrl.isEmpty()) return@async
-
-                    if (serverUrl.contains("dsvplay.com")) {
-                        serverUrl = serverUrl.replace("dsvplay.com", "playmogo.com")
-                    }
-
-                    try {
-                        loadExtractor(serverUrl, data, subtitleCallback, callback)
-
-                        val uri = URL(serverUrl)
-                        val domain = "${uri.protocol}://${uri.host}/"
-
-                        val res = app.get(
-                            serverUrl,
-                            headers = mapOf(
-                                "Referer" to data,
-                                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-                            ),
-                            timeout = 10
-                        )
-
-                        if (res.code == 200) {
-                            var content = unescapeHtml(res.text)
-
-                            if (content.contains("eval(function(p,a,c,k")) {
-                                val unpacked = unpackDeanEdwards(content)
-                                if (unpacked.isNotEmpty()) {
-                                    content += "\n" + unescapeHtml(unpacked)
-                                }
-                            }
-
-                            val matchedUrls = mutableSetOf<String>()
-
-                            val m3u8Regex = Regex("""(https?:[\\/]+[^\s"'<>]+\.m3u8[^\s"'<>]*)""", RegexOption.IGNORE_CASE)
-                            m3u8Regex.findAll(content).forEach { m ->
-                                matchedUrls.add(cleanUrl(m.groupValues[1]))
-                            }
-
-                            val r2Regex = Regex("""(https?:[\\/]+[^\s"'<>]+cloudflarestorage[^\s"'<>]*)""", RegexOption.IGNORE_CASE)
-                            r2Regex.findAll(content).forEach { m ->
-                                matchedUrls.add(cleanUrl(m.groupValues[1]))
-                            }
-
-                            val mediaRegex = Regex("""(https?:[\\/]+[^\s"'<>]+\.(?:mp4|mkv)[^\s"'<>]*)""", RegexOption.IGNORE_CASE)
-                            mediaRegex.findAll(content).forEach { m ->
-                                matchedUrls.add(cleanUrl(m.groupValues[1]))
-                            }
-
-                            val fileRegex = Regex("""["']?file["']?\s*:\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                            fileRegex.findAll(content).forEach { m ->
-                                val f = m.groupValues[1]
-                                if (f.startsWith("http")) {
-                                    matchedUrls.add(cleanUrl(f))
-                                }
-                            }
-
-                            if (target.isDownload) {
-                                val doc = Jsoup.parse(res.text)
-                                doc.select("a[href]").forEach { a ->
-                                    val href = a.attr("href")
-                                    if (href.contains(".mp4") || href.contains(".mkv") || href.contains(".m3u8")) {
-                                        matchedUrls.add(cleanUrl(href))
-                                    }
-                                }
-                            }
-
-                            matchedUrls.forEach { videoUrl ->
-                                if (videoUrl.length > 20 && videoUrl != serverUrl) {
-                                    val workingHeaders = verifyAndGetHeaders(videoUrl, domain)
-
-                                    if (workingHeaders != null) {
-                                        callback(
-                                            newExtractorLink(
-                                                source = name,
-                                                name = "[5TV] ${target.name}",
-                                                url = videoUrl,
-                                            ) {
-                                                this.referer = workingHeaders["Referer"] ?: ""
-                                                this.quality = Qualities.P1080.value
-                                                this.headers = workingHeaders
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-            }.awaitAll()
-        }
-
         return true
     }
+
+    private fun extractSrcAttr(raw: String): String {
+        return Regex("""src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .find(raw)?.groupValues?.getOrNull(1) ?: ""
+    }
+
+    private fun normalizeEmbedUrl(name: String, raw: String): String {
+        val lower = name.lowercase()
+        val src = extractSrcAttr(raw).ifBlank { raw }
+
+        return when {
+            lower.contains("rumble") -> {
+                val patterns = listOf(
+                    Regex("""rumble\.com/embed/(v[a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE),
+                    Regex("""["']video["']\s*:\s*["']((?:v)?[a-zA-Z0-9]+)["']"""),
+                    Regex("""rumble_((?:v)?[a-zA-Z0-9]+)""")
+                )
+                val id = patterns.firstNotNullOfOrNull { it.find(raw)?.groupValues?.getOrNull(1) }
+                    ?.let { if (it.startsWith("v")) it else "v$it" }
+                if (!id.isNullOrBlank()) "https://rumble.com/embed/$id/" else src
+            }
+            lower.contains("dailymotion") -> {
+                val id = Regex("""(?:dai\.ly/|video=|embed/video/|/video/)([a-zA-Z0-9]+)""").find(src)?.groupValues?.getOrNull(1)
+                if (!id.isNullOrBlank()) "https://www.dailymotion.com/embed/video/$id" else src
+            }
+            lower.contains("ok.ru") || lower.contains("okru") -> {
+                val id = Regex("""/video(?:embed)?/(\d+)""").find(src)?.groupValues?.getOrNull(1)
+                    ?: src.replace(Regex("""\D"""), "")
+                if (id.isNotBlank()) "https://ok.ru/videoembed/$id" else src
+            }
+            lower.contains("youtube") || lower.contains("يوتيوب") -> {
+                val id = Regex("""(?:youtu\.be/|v=|embed/|shorts/)([a-zA-Z0-9_-]{11})""").find(src)?.groupValues?.getOrNull(1)
+                if (!id.isNullOrBlank()) "https://www.youtube.com/embed/$id" else src
+            }
+            lower.contains("streamtape") -> {
+                val id = Regex("""/(?:v|e|embed)/([a-zA-Z0-9]+)""").find(src)?.groupValues?.getOrNull(1)
+                if (!id.isNullOrBlank()) "https://streamtape.com/e/$id/" else src
+            }
+            lower.contains("dood") -> {
+                val domain = Regex("""https?://([a-zA-Z0-9.-]+)/(?:d|e)/""").find(src)?.groupValues?.getOrNull(1) ?: "dood.to"
+                val id = Regex("""/(?:d|e)/([a-zA-Z0-9]+)""").find(src)?.groupValues?.getOrNull(1)
+                if (!id.isNullOrBlank()) "https://$domain/e/$id" else src
+            }
+            lower.contains("sibnet") -> {
+                val id = Regex("""/video(\d+)""").find(src)?.groupValues?.getOrNull(1)
+                if (!id.isNotBlank()) "https://video.sibnet.ru/shell.php?videoid=$id" else src
+            }
+            else -> src
+        }
+    }
+
+    private fun AnimeItem.toSearchResponse(): SearchResponse {
+        val type = if (status == "movie") TvType.AnimeMovie else TvType.Anime
+        return newAnimeSearchResponse(title, "$mainUrl/anime/${slug ?: id}", type) {
+            this.posterUrl = coverImage
+        }
+    }
+
+    data class AnimeItem(
+        @JsonProperty("id") val id: String = "",
+        @JsonProperty("title") val title: String = "",
+        @JsonProperty("title_en") val titleEn: String? = null,
+        @JsonProperty("description") val description: String? = null,
+        @JsonProperty("cover_image") val coverImage: String? = null,
+        @JsonProperty("banner_image") val bannerImage: String? = null,
+        @JsonProperty("genres") val genres: List<String>? = null,
+        @JsonProperty("rating") val rating: Double? = null,
+        @JsonProperty("status") val status: String? = null,
+        @JsonProperty("year") val year: Int? = null,
+        @JsonProperty("slug") val slug: String? = null
+    )
+
+    data class EpisodeItem(
+        @JsonProperty("id") val id: String = "",
+        @JsonProperty("episode_number") val episodeNumber: Double? = null,
+        @JsonProperty("episode_end") val episodeEnd: Double? = null,
+        @JsonProperty("title") val title: String? = null,
+        @JsonProperty("quality") val quality: String? = null,
+        @JsonProperty("content_type") val contentType: String? = null
+    )
+
+    data class VideoSource(
+        @JsonProperty("name") val name: String? = null,
+        @JsonProperty("url") val url: String? = null
+    )
+
+    data class EpisodeSources(
+        @JsonProperty("video_sources") val videoSources: List<VideoSource>? = null,
+        @JsonProperty("download_sources") val downloadSources: List<VideoSource>? = null
+    )
 }
