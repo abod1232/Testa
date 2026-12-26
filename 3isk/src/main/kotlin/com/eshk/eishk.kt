@@ -13,8 +13,6 @@ class DonghuaArabic : MainAPI() {
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
     private val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-
-    // حفظ رابط ومفتاح Supabase مؤقتاً في الذاكرة لتسريع الطلبات
     private var cachedSbUrl: String? = null
     private var cachedSbKey: String? = null
 
@@ -46,8 +44,6 @@ class DonghuaArabic : MainAPI() {
             "User-Agent" to userAgent
         )
     }
-
-    // أقسام الصفحة الرئيسية (بما فيها أهم الفئات)
     override val mainPage = mainPageOf(
         "latest" to "أحدث الأعمال",
         "popular" to "الأعمال الشائعة",
@@ -214,8 +210,6 @@ class DonghuaArabic : MainAPI() {
             val rawUrl = src.url?.trim() ?: continue
             if (rawUrl.isBlank()) continue
             val serverName = src.name ?: "Server"
-
-            // تحويل كود التضمين (مثل Rumble script) إلى رابط نظيف كما يفعل WatchPage
             val normalizedUrl = normalizeEmbedUrl(serverName, rawUrl)
             if (normalizedUrl.isBlank()) continue
 
