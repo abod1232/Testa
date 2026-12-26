@@ -1,4 +1,4 @@
-package com.donghuarabic
+package com.eshk
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.*
