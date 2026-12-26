@@ -1,4 +1,4 @@
-package com.eshk
+package com.donghuarabic
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.*
@@ -13,6 +13,7 @@ class DonghuaArabic : MainAPI() {
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
     private val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+
     private var cachedSbUrl: String? = null
     private var cachedSbKey: String? = null
 
@@ -44,6 +45,7 @@ class DonghuaArabic : MainAPI() {
             "User-Agent" to userAgent
         )
     }
+
     override val mainPage = mainPageOf(
         "latest" to "أحدث الأعمال",
         "popular" to "الأعمال الشائعة",
@@ -145,11 +147,14 @@ class DonghuaArabic : MainAPI() {
             .filter { it.contentType?.lowercase() != "trailer" }
             .map { ep ->
                 val epNum = ep.episodeNumber?.toInt()
+                val epNumText = ep.episodeNumber?.let {
+                    if (it % 1.0 == 0.0) it.toInt().toString() else it.toString()
+                }
                 val epName = when {
                     !ep.title.isNullOrBlank() -> ep.title
                     ep.episodeEnd != null && ep.episodeEnd != ep.episodeNumber ->
-                        "الحلقات ${ep.episodeNumber?.toInt()}-${ep.episodeEnd.toInt()}"
-                    epNum != null -> "الحلقة $epNum"
+                        "الحلقات $epNumText-${ep.episodeEnd.toInt()}"
+                    epNumText != null -> "الحلقة $epNumText"
                     else -> "حلقة"
                 }
                 newEpisode("$mainUrl/anime/$slugOrId/ep/${ep.id}") {
@@ -163,6 +168,8 @@ class DonghuaArabic : MainAPI() {
             else -> ShowStatus.Ongoing
         }
 
+        val finalScore = Score.from10(anime.rating)
+
         return if (anime.status == "movie" && epList.size == 1) {
             newMovieLoadResponse(anime.title, url, TvType.AnimeMovie, epList.first().data) {
                 this.posterUrl = anime.coverImage
@@ -170,7 +177,7 @@ class DonghuaArabic : MainAPI() {
                 this.plot = anime.description
                 this.year = anime.year
                 this.tags = anime.genres
-                this.rating = anime.rating?.times(1000)?.toInt()
+                this.score = finalScore
             }
         } else {
             newAnimeLoadResponse(anime.title, url, TvType.Anime) {
@@ -180,7 +187,7 @@ class DonghuaArabic : MainAPI() {
                 this.year = anime.year
                 this.tags = anime.genres
                 this.showStatus = showStatus
-                this.rating = anime.rating?.times(1000)?.toInt()
+                this.score = finalScore
                 addEpisodes(DubStatus.Subbed, epList)
             }
         }
@@ -210,6 +217,7 @@ class DonghuaArabic : MainAPI() {
             val rawUrl = src.url?.trim() ?: continue
             if (rawUrl.isBlank()) continue
             val serverName = src.name ?: "Server"
+
             val normalizedUrl = normalizeEmbedUrl(serverName, rawUrl)
             if (normalizedUrl.isBlank()) continue
 
@@ -276,7 +284,7 @@ class DonghuaArabic : MainAPI() {
             }
             lower.contains("sibnet") -> {
                 val id = Regex("""/video(\d+)""").find(src)?.groupValues?.getOrNull(1)
-                if (!id.isNotBlank()) "https://video.sibnet.ru/shell.php?videoid=$id" else src
+                if (!id.isNullOrBlank()) "https://video.sibnet.ru/shell.php?videoid=$id" else src
             }
             else -> src
         }
