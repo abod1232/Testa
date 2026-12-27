@@ -12,7 +12,7 @@ class DonghuaArabic : MainAPI() {
     override val hasQuickSearch = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
-    private val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    private val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 
     private var cachedSbUrl: String? = null
     private var cachedSbKey: String? = null
@@ -219,23 +219,133 @@ class DonghuaArabic : MainAPI() {
             val normalizedUrl = normalizeEmbedUrl(serverName, rawUrl)
             if (normalizedUrl.isBlank()) continue
 
-            if (Regex("""\.(mp4|m3u8)(\?|#|$)""", RegexOption.IGNORE_CASE).containsMatchIn(normalizedUrl)) {
-                callback.invoke(
-                    newExtractorLink(
-                        source = serverName,
-                        name = serverName,
-                        url = normalizedUrl,
-                        type = if (normalizedUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = "$mainUrl/"
-                        this.quality = Qualities.Unknown.value
-                    }
-                )
-            } else {
-                loadExtractor(normalizedUrl, "$mainUrl/", subtitleCallback, callback)
+            when {
+                normalizedUrl.contains("rumble.com/embed/", ignoreCase = true) -> {
+                    extractRumble(normalizedUrl, callback)
+                }
+                normalizedUrl.contains("bitchute.com/embed/", ignoreCase = true) -> {
+                    extractBitChute(normalizedUrl, serverName, callback)
+                }
+                Regex("""\.(mp4|m3u8)(\?|#|$)""", RegexOption.IGNORE_CASE).containsMatchIn(normalizedUrl) -> {
+                    callback.invoke(
+                        newExtractorLink(
+                            source = serverName,
+                            name = serverName,
+                            url = normalizedUrl,
+                            type = if (normalizedUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = "$mainUrl/"
+                            this.quality = Qualities.Unknown.value
+                        }
+                    )
+                }
+                else -> {
+                    loadExtractor(normalizedUrl, "$mainUrl/", subtitleCallback, callback)
+                }
             }
         }
         return true
+    }
+
+    private suspend fun extractRumble(
+        embedUrl: String,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val html = app.get(
+            embedUrl,
+            headers = mapOf(
+                "User-Agent" to userAgent,
+                "Referer" to "$mainUrl/"
+            )
+        ).text.replace("\\/", "/")
+
+        val hlsUrl = Regex(""""hls"\s*:\s*\{\s*"auto"\s*:\s*\{\s*"url"\s*:\s*"([^"]+)"""")
+            .find(html)?.groupValues?.getOrNull(1)
+
+        if (!hlsUrl.isNullOrBlank()) {
+            M3u8Helper.generateM3u8(
+                source = "Rumble",
+                streamUrl = hlsUrl,
+                referer = "https://rumble.com/"
+            ).forEach(callback)
+        }
+
+        val mp4Block = Regex(""""mp4"\s*:\s*\{(.*?)\}\s*,\s*"(?:webm|tar|timeline|audio|hls)""")
+            .find(html)?.groupValues?.getOrNull(1)
+        if (!mp4Block.isNullOrBlank()) {
+            Regex(""""(\d+)"\s*:\s*\{\s*"url"\s*:\s*"([^"]+)"""")
+                .findAll(mp4Block).forEach { match ->
+                    val q = match.groupValues[1]
+                    val videoUrl = match.groupValues[2]
+                    callback.invoke(
+                        newExtractorLink(
+                            source = "Rumble",
+                            name = "Rumble ${q}p",
+                            url = videoUrl,
+                            type = ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = "https://rumble.com/"
+                            this.quality = getQualityFromName(q)
+                        }
+                    )
+                }
+        }
+
+        if (hlsUrl.isNullOrBlank()) {
+            val tarBlock = Regex(""""tar"\s*:\s*\{(.*?)\}\s*,\s*"(?:timeline|audio|hls)""")
+                .find(html)?.groupValues?.getOrNull(1)
+            if (!tarBlock.isNullOrBlank()) {
+                Regex(""""(\d+)"\s*:\s*\{\s*"url"\s*:\s*"([^"]+)"""")
+                    .findAll(tarBlock).forEach { match ->
+                        val q = match.groupValues[1]
+                        val m3u8Url = match.groupValues[2]
+                        callback.invoke(
+                            newExtractorLink(
+                                source = "Rumble",
+                                name = "Rumble ${q}p",
+                                url = m3u8Url,
+                                type = ExtractorLinkType.M3U8
+                            ) {
+                                this.referer = "https://rumble.com/"
+                                this.quality = getQualityFromName(q)
+                            }
+                        )
+                    }
+            }
+        }
+    }
+
+    private suspend fun extractBitChute(
+        embedUrl: String,
+        serverName: String,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val html = app.get(
+            embedUrl,
+            headers = mapOf(
+                "User-Agent" to userAgent,
+                "Referer" to "$mainUrl/"
+            )
+        ).text
+
+        val mediaUrl = Regex("""var\s+media_url\s*=\s*['"]([^'"]+)['"]""")
+            .find(html)?.groupValues?.getOrNull(1)
+            ?: Regex("""<source[^>]+src=['"]([^'"]+\.(?:mp4|m3u8)[^'"]*)['"]""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.getOrNull(1)
+
+        if (!mediaUrl.isNullOrBlank()) {
+            callback.invoke(
+                newExtractorLink(
+                    source = "BitChute",
+                    name = serverName.ifBlank { "BitChute" },
+                    url = mediaUrl,
+                    type = if (mediaUrl.contains(".m3u8", true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = "https://www.bitchute.com/"
+                    this.quality = Qualities.Unknown.value
+                }
+            )
+        }
     }
 
     private fun extractSrcAttr(raw: String): String {
